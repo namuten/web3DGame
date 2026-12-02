@@ -13,6 +13,7 @@ import { otherPlayers } from './players';
 import { toThreeColor } from '../utils';
 import type { CharacterSelection } from '../ui/characterSelect';
 import type { MapConfig } from '../types/map';
+import type { SkillDef } from '../skills/rules';
 import type { MonsterData } from '../game/monster';
 import { monsterManager } from '../game/monster';
 import { addPartyMember, updatePartyMemberHP, removePartyMember } from '../ui/partyUI';
@@ -355,4 +356,61 @@ export const onMapConfig = (callback: (config: MapConfig) => void) => {
 
 export const onMapPlayers = (callback: (counts: Record<string, number>) => void) => {
   socket.on('MAP_PLAYERS', callback);
+};
+
+// ─── 커스텀 스킬 ──────────────────────────────────────────────
+type Vec3 = { x: number; y: number; z: number };
+
+export interface UseSkillPayload {
+  skillId?: number;
+  draft?: SkillDef;
+  origin: Vec3;
+  direction: Vec3;
+}
+export interface SkillCastEvent {
+  castId: string;
+  casterId: string;
+  skillId: number | null;
+  draft: SkillDef | null;
+  def?: SkillDef;
+  origin: Vec3;
+  direction: Vec3;
+  cooldownMs: number;
+}
+export interface StatusEffectEvent {
+  targetId: string;
+  kind: 'slow' | 'knockback';
+  durationMs: number;
+  force: number;
+  direction: Vec3;
+}
+export interface DummyStateEvent { dummies: { id: string; position: Vec3 }[] }
+export interface DummyHitEvent { dummyId: string; kind: 'damage' | 'heal'; amount: number }
+
+export const sendUseSkill = (payload: UseSkillPayload) => {
+  socket.emit('USE_SKILL', payload);
+};
+
+export const sendSkillHit = (castId: string, targetId: string) => {
+  socket.emit('SKILL_HIT', { castId, targetId });
+};
+
+export const onSkillCast = (callback: (e: SkillCastEvent) => void) => {
+  socket.on('SKILL_CAST', callback);
+};
+
+export const onSkillRejected = (callback: (e: { reason: string; skillId: number | null }) => void) => {
+  socket.on('SKILL_REJECTED', callback);
+};
+
+export const onStatusEffect = (callback: (e: StatusEffectEvent) => void) => {
+  socket.on('STATUS_EFFECT', callback);
+};
+
+export const onDummyState = (callback: (e: DummyStateEvent) => void) => {
+  socket.on('DUMMY_STATE', callback);
+};
+
+export const onDummyHit = (callback: (e: DummyHitEvent) => void) => {
+  socket.on('DUMMY_HIT', callback);
 };

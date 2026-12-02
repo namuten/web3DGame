@@ -461,7 +461,8 @@ export const updatePlayer = (deltaTime: number) => {
     }
 
     // HP에 따른 동적 속도 계산 (HP 100 = 100%, HP 50 = 50%)
-    const currentSpeed = BASE_SPEED * (hp / 100);
+    const slowMul = Date.now() < slowUntil ? 0.5 : 1;
+    const currentSpeed = BASE_SPEED * (hp / 100) * slowMul;
 
     // 이동 위치 계산 및 충돌 처리 (슬라이딩 로직)
     const moveStep = playerVelocity.clone().multiplyScalar(currentSpeed * deltaTime);
@@ -690,11 +691,35 @@ export const applyDamage = (newHP: number, direction?: THREE.Vector3) => {
   }
 };
 
+// ─── 커스텀 스킬 연동 API ─────────────────────────────────────
+let slowUntil = 0;
+
+export const isLocalAlive = (): boolean => hp > 0;
+
+// 곡사 보정 없이 cameraTheta 기준 수평 정면 (slerp된 quaternion 사용 금지)
+export const getSkillAim = (): { origin: THREE.Vector3; direction: THREE.Vector3 } => {
+  const fwdX = -Math.sin(cameraTheta);
+  const fwdZ = -Math.cos(cameraTheta);
+  return {
+    origin: playerMesh.position.clone().add(new THREE.Vector3(fwdX * 0.5, 2.8, fwdZ * 0.5)),
+    direction: new THREE.Vector3(fwdX, 0, fwdZ).normalize(),
+  };
+};
+
+export const applyStatusEffect = (kind: 'slow' | 'knockback', durationMs: number, force: number, direction: THREE.Vector3): void => {
+  if (kind === 'slow') {
+    slowUntil = Math.max(slowUntil, Date.now() + durationMs);
+  } else {
+    knockbackVelocity.add(direction.clone().normalize().multiplyScalar(force));
+  }
+};
+
 export const respawnPlayer = (newHP: number, position: { x: number, y: number, z: number }) => {
   hp = newHP;
   updateHPHUD();
   playerMesh.position.set(position.x, position.y, position.z);
   knockbackVelocity.set(0, 0, 0);
+  slowUntil = 0;
   verticalVelocity = 0;
 };
 

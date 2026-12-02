@@ -1,3 +1,4 @@
+import { adminHeaders, handleAuthFailure } from './adminAuth';
 const API_URL = import.meta.env.VITE_API_URL || 'https://namuten.duckdns.org';
 const BASE = `${API_URL}/api/maps`;
 
@@ -15,6 +16,7 @@ export interface MapData {
   isActive: boolean;
   bgmFile?: string;
   monsterId?: number;
+  isWorkshop?: boolean;
 }
 
 export const fetchMaps = async (): Promise<MapData[]> => {
@@ -32,9 +34,10 @@ export const fetchMap = async (id: number): Promise<MapData> => {
 export const createMap = async (data: Omit<MapData, 'id'>): Promise<MapData> => {
   const res = await fetch(BASE, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...adminHeaders() },
     body: JSON.stringify(data),
   });
+  if (!res.ok) handleAuthFailure(res);
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 };
@@ -42,14 +45,16 @@ export const createMap = async (data: Omit<MapData, 'id'>): Promise<MapData> => 
 export const updateMap = async (id: number, data: Partial<MapData>): Promise<MapData> => {
   const res = await fetch(`${BASE}/${id}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...adminHeaders() },
     body: JSON.stringify(data),
   });
+  if (!res.ok) handleAuthFailure(res);
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 };
 
 export const deleteMap = async (id: number): Promise<void> => {
-  const res = await fetch(`${BASE}/${id}`, { method: 'DELETE' });
+  const res = await fetch(`${BASE}/${id}`, { method: 'DELETE', headers: adminHeaders() });
+  if (!res.ok) handleAuthFailure(res);
   if (!res.ok) throw new Error('Failed to deactivate');
 };

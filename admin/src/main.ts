@@ -11,40 +11,48 @@ import { fetchMonsters, MonsterData, deleteMonster } from './monsterApi';
 
 import { renderMonsterList } from './monsterList';
 import { renderMonsterForm } from './monsterForm';
+import { fetchSkills } from './skillApi';
+import { renderSkillList } from './skillList';
 
 
 // ─── 탭 전환 ────────────────────────────────────────
-const showTab = (tab: 'characters' | 'maps' | 'terms' | 'monsters') => {
+const showTab = (tab: 'characters' | 'maps' | 'terms' | 'monsters' | 'skills') => {
 
   const charSection  = document.getElementById('characters-section')!;
   const mapSection     = document.getElementById('maps-section')!;
   const termsSection   = document.getElementById('terms-section')!;
   const monsterSection = document.getElementById('monsters-section')!;
+  const skillsSection  = document.getElementById('skills-section')!;
   const charTab        = document.getElementById('tab-characters')!;
   const mapTab         = document.getElementById('tab-maps')!;
   const termsTab       = document.getElementById('tab-terms')!;
   const monsterTab     = document.getElementById('tab-monsters')!;
+  const skillsTab      = document.getElementById('tab-skills')!;
 
   charSection.style.display    = tab === 'characters' ? '' : 'none';
   mapSection.style.display     = tab === 'maps'       ? '' : 'none';
   termsSection.style.display   = tab === 'terms'      ? '' : 'none';
   monsterSection.style.display = tab === 'monsters'   ? '' : 'none';
+  skillsSection.style.display  = tab === 'skills'     ? '' : 'none';
 
   charTab.classList.toggle('active',    tab === 'characters');
   mapTab.classList.toggle('active',     tab === 'maps');
   termsTab.classList.toggle('active',    tab === 'terms');
   monsterTab.classList.toggle('active',  tab === 'monsters');
+  skillsTab.classList.toggle('active',   tab === 'skills');
 
   const pageTitle = document.getElementById('page-title')!;
   if (tab === 'characters') pageTitle.textContent = '캐릭터 관리';
   else if (tab === 'maps') pageTitle.textContent = '맵 관리';
   else if (tab === 'terms') pageTitle.textContent = '용어 관리';
-  else pageTitle.textContent = '몬스터 관리';
+  else if (tab === 'monsters') pageTitle.textContent = '몬스터 관리';
+  else pageTitle.textContent = '스킬 관리';
 
   if (tab === 'characters') loadCharacters();
   else if (tab === 'maps')  loadMaps();
   else if (tab === 'terms') loadTerms();
-  else                      loadMonsters();
+  else if (tab === 'monsters') loadMonsters();
+  else                      loadSkills();
 };
 
 
@@ -190,12 +198,24 @@ const onNewMonster = () => {
 
 
 
+// ─── 스킬 ──────────────────────────────────────────
+const loadSkills = async () => {
+  const container = document.getElementById('skill-list-container')!;
+  try {
+    const skills = await fetchSkills();
+    renderSkillList(container, skills, loadSkills);
+  } catch (e: any) {
+    container.textContent = '스킬을 불러오지 못했습니다: ' + e.message;
+  }
+};
+
 // ─── 초기화 ─────────────────────────────────────────
 document.getElementById('tab-characters')!.addEventListener('click', () => showTab('characters'));
 document.getElementById('tab-maps')!.addEventListener('click',       () => showTab('maps'));
 document.getElementById('tab-terms')!.addEventListener('click',      () => showTab('terms'));
 document.getElementById('tab-monsters')!.addEventListener('click',   () => showTab('monsters'));
+document.getElementById('tab-skills')!.addEventListener('click',     () => showTab('skills'));
 
 const hash = window.location.hash;
-showTab(hash === '#maps' ? 'maps' : hash === '#terms' ? 'terms' : hash === '#monsters' ? 'monsters' : 'characters');
+showTab(hash === '#maps' ? 'maps' : hash === '#terms' ? 'terms' : hash === '#monsters' ? 'monsters' : hash === '#skills' ? 'skills' : 'characters');
 

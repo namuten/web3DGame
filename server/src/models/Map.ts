@@ -1,4 +1,5 @@
 import { pool } from '../db.js';
+import { isMissingColumnError } from './dbErrors.js';
 
 export interface GameMap {
   id: number;
@@ -14,8 +15,7 @@ export interface GameMap {
   isActive: boolean;
   bgmFile?: string | null | undefined;
   monsterId?: number | null | undefined;
-
-
+  isWorkshop: boolean;
   createdAt?: Date;
 }
 
@@ -37,6 +37,7 @@ export const ensureTable = async () => {
       is_active      BOOLEAN      DEFAULT TRUE,
       bgm_file       VARCHAR(100) DEFAULT NULL,
       monster_id     INT          DEFAULT NULL,
+      is_workshop    BOOLEAN      DEFAULT FALSE,
       created_at     TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
     ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
   `);
@@ -50,6 +51,17 @@ export const ensureTable = async () => {
     }
   } catch (err) {
     console.warn('⚠️ maps 테이블 monster_id 컬럼 확인 중 오류:', err);
+  }
+
+  // 기존 테이블에 is_workshop 필드가 없는 경우 추가 (Migration)
+  try {
+    const [cols]: any = await pool.execute("SHOW COLUMNS FROM maps LIKE 'is_workshop'");
+    if (cols.length === 0) {
+      await pool.execute("ALTER TABLE maps ADD COLUMN is_workshop BOOLEAN DEFAULT FALSE");
+      console.log('✅ maps 테이블에 is_workshop 컬럼 추가 완료');
+    }
+  } catch (err) {
+    console.warn('⚠️ maps 테이블 is_workshop 컬럼 확인 중 오류:', err);
   }
 };
 
@@ -70,15 +82,26 @@ const rowToMap = (row: any): GameMap => ({
   isActive: Boolean(row.is_active),
   bgmFile: row.bgm_file ?? undefined,
   monsterId: row.monster_id ?? undefined,
+  isWorkshop: Boolean(row.is_workshop),
   createdAt: row.created_at,
 });
 
 
 export const findAllActive = async (): Promise<GameMap[]> => {
-  const [rows] = await pool.execute(
-    'SELECT * FROM maps WHERE is_active = TRUE ORDER BY created_at ASC'
-  );
-  return (rows as any[]).map(rowToMap);
+  try {
+    const [rows] = await pool.execute(
+      'SELECT * FROM maps WHERE is_active = TRUE AND is_workshop = FALSE ORDER BY created_at ASC'
+    );
+    return (rows as any[]).map(rowToMap);
+  } catch (err) {
+    if (!isMissingColumnError(err)) throw err;
+    // is_workshop 마이그레이션이 적용되지 않은 DB: 기존 쿼리로 폴백
+    console.warn('⚠️ maps.is_workshop 컬럼이 없어 기존 쿼리로 폴백합니다');
+    const [rows] = await pool.execute(
+      'SELECT * FROM maps WHERE is_active = TRUE ORDER BY created_at ASC'
+    );
+    return (rows as any[]).map(rowToMap);
+  }
 };
 
 export const findAll = async (): Promise<GameMap[]> => {
@@ -97,13 +120,13 @@ export const create = async (
 ): Promise<GameMap> => {
   const [result] = await pool.execute(
     `INSERT INTO maps (name, theme, floor_size, play_zone, obstacle_count,
-      obstacle_colors, fog_density, bg_color, seed, is_active, bgm_file, monster_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      obstacle_colors, fog_density, bg_color, seed, is_active, bgm_file, monster_id, is_workshop)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 
     [
       data.name, data.theme, data.floorSize, data.playZone, data.obstacleCount,
       JSON.stringify(data.obstacleColors), data.fogDensity, data.bgColor,
-      data.seed, data.isActive, data.bgmFile ?? null, data.monsterId ?? null
+      data.seed, data.isActive, data.bgmFile ?? null, data.monsterId ?? null, data.isWorkshop
     ]
 
   );
@@ -120,7 +143,7 @@ export const update = async (
     playZone: 'play_zone', obstacleCount: 'obstacle_count',
     obstacleColors: 'obstacle_colors', fogDensity: 'fog_density',
     bgColor: 'bg_color', seed: 'seed', isActive: 'is_active',
-    bgmFile: 'bgm_file', monsterId: 'monster_id',
+    bgmFile: 'bgm_file', monsterId: 'monster_id', isWorkshop: 'is_workshop',
   };
 
   const fields = (Object.keys(data) as (keyof typeof data)[]).filter(f => colMap[f]);
@@ -133,6 +156,41 @@ export const update = async (
   );
   await pool.execute(`UPDATE maps SET ${set} WHERE id = ?`, [...values, id]);
   return findById(id);
+};
+
+/** 활성 연습장(스킬 공방) 맵 */
+export const findWorkshop = async (): Promise<GameMap | null> => {
+  try {
+    const [rows] = await pool.execute(
+      'SELECT * FROM maps WHERE is_workshop = TRUE AND is_active = TRUE ORDER BY id ASC LIMIT 1'
+    );
+    const list = rows as any[];
+    return list.length ? rowToMap(list[0]!) : null;
+  } catch (err) {
+    if (isMissingColumnError(err)) return null; // 컬럼 없음 → 연습장 없음 (404)
+    throw err;
+  }
+};
+
+/** 활성 연습장 맵이 없으면 기본 연습장 맵을 생성 */
+export const seedWorkshop = async (): Promise<void> => {
+  if (await findWorkshop()) return;
+  await create({
+    name: '🛠 스킬 공방',
+    theme: 'pastel',
+    floorSize: 400,
+    playZone: 40,
+    obstacleCount: 6,
+    obstacleColors: ['#FFADAD', '#FFD6A5', '#FDFFB6', '#CAFFBF'],
+    fogDensity: 0.005,
+    bgColor: '#A2D2FF',
+    seed: 42,
+    isActive: true,
+    bgmFile: null,
+    monsterId: null,
+    isWorkshop: true,
+  });
+  console.log('✅ 스킬 공방 연습장 맵 생성 완료');
 };
 
 /** 소프트 삭제: is_active = false */

@@ -55,4 +55,5 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
             export DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+            export ADMIN_PASSWORD='${{ secrets.ADMIN_PASSWORD }}'
             docker-compose up -d --build --force-recreate

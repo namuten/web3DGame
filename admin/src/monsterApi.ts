@@ -1,3 +1,4 @@
+import { adminHeaders, handleAuthFailure } from './adminAuth';
 const API_URL = import.meta.env.VITE_API_URL || 'https://namuten.duckdns.org';
 const BASE = `${API_URL}/api/monsters`;
 
@@ -28,9 +29,10 @@ export const fetchMonster = async (id: number): Promise<MonsterData> => {
 export const createMonster = async (data: Omit<MonsterData, 'id'>): Promise<MonsterData> => {
   const res = await fetch(BASE, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...adminHeaders() },
     body: JSON.stringify(data),
   });
+  if (!res.ok) handleAuthFailure(res);
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 };
@@ -38,9 +40,10 @@ export const createMonster = async (data: Omit<MonsterData, 'id'>): Promise<Mons
 export const updateMonster = async (id: number, data: Partial<MonsterData>): Promise<MonsterData> => {
   const res = await fetch(`${BASE}/${id}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...adminHeaders() },
     body: JSON.stringify(data),
   });
+  if (!res.ok) handleAuthFailure(res);
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 };
@@ -48,7 +51,8 @@ export const updateMonster = async (id: number, data: Partial<MonsterData>): Pro
 export const deleteMonster = async (id: number): Promise<void> => {
   const url = `${BASE}/${id}`;
   try {
-    const res = await fetch(url, { method: 'DELETE' });
+    const res = await fetch(url, { method: 'DELETE', headers: adminHeaders() });
+    if (!res.ok) handleAuthFailure(res);
     if (!res.ok) {
       const errorText = await res.text();
       console.error(`[DeleteMonster] Failed: Status ${res.status}, Message: ${errorText}`);
@@ -67,8 +71,10 @@ export const uploadMonsterFile = async (file: File): Promise<string> => {
 
   const res = await fetch(`${BASE}/upload`, {
     method: 'POST',
+    headers: adminHeaders(),
     body: formData,
   });
+  if (!res.ok) handleAuthFailure(res);
   if (!res.ok) throw new Error('File upload failed');
   const data = await res.json();
   return data.filename;

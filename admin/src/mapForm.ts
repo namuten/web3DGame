@@ -28,6 +28,7 @@ const defaultMap = (): Omit<MapData, 'id'> => ({
   seed: 42,
   isActive: true,
   bgmFile: '',
+  isWorkshop: false,
 });
 
 const randomSeed = () => Math.floor(Math.random() * 2147483647);
@@ -207,6 +208,17 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
             </label>
           </div>
 
+          <div class="flex items-center justify-between p-4 bg-surface-container-low rounded-xl border border-white/50 shadow-sm mt-2">
+            <div>
+              <p class="text-xs font-bold text-primary">스킬 공방 맵</p>
+              <p class="text-[10px] text-tertiary uppercase tracking-widest">연습장 전용 맵 (로비 맵 목록에 표시되지 않습니다)</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input id="m-workshop" type="checkbox" class="sr-only peer" ${data.isWorkshop ? 'checked' : ''}>
+              <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+            </label>
+          </div>
+
           <div class="flex gap-3 mt-4">
             <button id="m-save-btn" class="flex-1 py-4 bg-gradient-to-br from-secondary to-secondary-container text-white rounded-2xl shadow-lg shadow-secondary/20 hover:shadow-secondary/30 hover:-translate-y-0.5 active:translate-y-0 active:scale-95 transition-all font-headline font-bold text-sm flex items-center justify-center gap-2">
               <span class="material-symbols-outlined text-lg">map</span>
@@ -314,6 +326,7 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
       seed: Number((document.getElementById('m-seed') as HTMLInputElement).value),
       isActive: (document.getElementById('m-active') as HTMLInputElement).checked,
       obstacleColors: colors,
+      isWorkshop: (document.getElementById('m-workshop') as HTMLInputElement).checked,
       bgmFile: bgmVal || undefined,
       monsterId: (document.getElementById('m-monster') as HTMLSelectElement).value ? Number((document.getElementById('m-monster') as HTMLSelectElement).value) : undefined,
     };

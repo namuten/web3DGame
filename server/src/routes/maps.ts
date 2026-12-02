@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import * as MapModel from '../models/Map.js';
+import { requireAdmin } from '../middleware/adminAuth.js';
 
 const router = Router();
 
@@ -24,6 +25,17 @@ router.get('/all', async (_req: Request, res: Response) => {
   }
 });
 
+// 스킬 공방(연습장) 맵 — '/:id'보다 먼저 등록해야 한다
+router.get('/workshop', async (_req: Request, res: Response) => {
+  try {
+    const map = await MapModel.findWorkshop();
+    if (!map) return res.status(404).json({ error: 'Not found' });
+    res.json(map);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to fetch workshop map', message: err.message });
+  }
+});
+
 // 단일 조회
 router.get('/:id', async (req: Request, res: Response) => {
   try {
@@ -37,10 +49,10 @@ router.get('/:id', async (req: Request, res: Response) => {
 });
 
 // 생성
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { name, theme, floorSize, playZone, obstacleCount,
-      obstacleColors, fogDensity, bgColor, seed, isActive, bgmFile, monsterId } = req.body;
+      obstacleColors, fogDensity, bgColor, seed, isActive, bgmFile, monsterId, isWorkshop } = req.body;
 
 
     if (!name || !theme) {
@@ -81,6 +93,7 @@ router.post('/', async (req: Request, res: Response) => {
       isActive: isActive ?? true,
       bgmFile: bgmFile ?? null,
       monsterId: (monsterId !== undefined && monsterId !== null) ? Number(monsterId) : null,
+      isWorkshop: Boolean(isWorkshop),
     };
 
     const map = await MapModel.create(createData);
@@ -93,7 +106,7 @@ router.post('/', async (req: Request, res: Response) => {
 });
 
 // 수정
-router.put('/:id', async (req: Request, res: Response) => {
+router.put('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
     const { obstacleColors, seed, fogDensity } = req.body;
@@ -115,7 +128,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 });
 
 // 소프트 삭제 (is_active = false)
-router.delete('/:id', async (req: Request, res: Response) => {
+router.delete('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
     const ok = await MapModel.deactivate(id);

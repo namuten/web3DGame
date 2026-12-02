@@ -24,6 +24,10 @@ export const showLobby = (): Promise<number> => {
         <div id="lobby-map-list" style="margin-bottom:24px;">
           <div style="text-align:center;color:#888;">맵 목록 불러오는 중...</div>
         </div>
+        <button id="lobby-workshop-btn" style="
+          width:100%;padding:10px;margin-bottom:10px;background:#3a3a5a;border:none;border-radius:8px;
+          color:#fff;font-size:14px;cursor:pointer;
+        " disabled>🛠 스킬 공방</button>
         <button id="lobby-enter-btn" style="
           width:100%;padding:12px;background:#4caf50;border:none;border-radius:8px;
           color:#fff;font-size:16px;cursor:pointer;font-weight:bold;
@@ -100,6 +104,25 @@ export const showLobby = (): Promise<number> => {
       currentCounts = counts;
       renderMaps(mapList, currentCounts);
     };
+
+    // 스킬 공방(연습장) 입구: 맵을 못 찾으면 버튼을 비활성으로 둔다
+    const workshopBtn = document.getElementById('lobby-workshop-btn') as HTMLButtonElement;
+    fetch(`${API_URL}/api/maps/workshop`)
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`http_${r.status}`))))
+      .then((m: { id: number }) => {
+        if (typeof m.id !== 'number') throw new Error('bad_workshop');
+        workshopBtn.disabled = false;
+        workshopBtn.addEventListener('click', () => {
+          if (document.body.contains(overlay)) document.body.removeChild(overlay);
+          delete (window as any).__updateLobbyMapPlayers;
+          resolve(m.id);
+        });
+      })
+      .catch(() => {
+        workshopBtn.disabled = true;
+        workshopBtn.style.opacity = '0.5';
+        workshopBtn.title = '스킬 공방을 찾을 수 없어요';
+      });
 
     document.getElementById('lobby-enter-btn')!.addEventListener('click', () => {
       if (selectedMapId === null) return;

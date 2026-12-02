@@ -24,6 +24,8 @@ import {
 } from './network/socket';
 import { initHUD } from './ui/hud';
 import { initPartyUI, clearParty } from './ui/partyUI';
+import { resetRoundHUD } from './ui/roundHUD';
+import { hideAllDownedTags } from './game/downedTag';
 import { initChat } from './ui/chat';
 import { showCharacterSelect } from './ui/characterSelect';
 import { showLobby } from './ui/lobby';
@@ -166,6 +168,8 @@ showCharacterSelect().then((selection) => {
     onMapConfig((config) => {
       // 5. 맵 초기화
       clearParty(); // 클리어 파티
+      resetRoundHUD();
+      hideAllDownedTags();
       clearSkills();
       clearDummies();
       initWorld(config);

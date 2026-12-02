@@ -24,6 +24,11 @@ import type { Dummy } from './skills/dummies.js';
 import { effectiveSpeed } from './skills/monsterStatus.js';
 import { registerSkillHandlers, pruneSkillState } from './skills/socketHandlers.js';
 import type { SkillContext } from './skills/socketHandlers.js';
+import {
+  createRound, tickRound, bossKilled, wiped, isWipe, bossStatsFor, pickRespawnPos, toRoundState,
+  syncDowned, shouldAutoRevive, damageAllowed, ROUND_TIMING, spawnFailed,
+} from './game/round.js';
+import type { RoomRound } from './game/round.js';
 
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -97,7 +102,10 @@ const players: Record<string, any> = {};
 
 // ─── 몬스터(슬라임) 상태 관리 ──────────────────────────
 const monsters: Record<string, any> = {}; // mapId -> Monster object
-const spawnTimers: Record<string, NodeJS.Timeout> = {}; // mapId -> Timer
+
+// ─── 협동 보스 라운드 상태 ──────────────────────────────
+const rounds: Record<string, RoomRound> = {};       // mapId -> 라운드 상태 (연습장 제외)
+const roomMapConfig: Record<string, any> = {};      // mapId -> 맵 설정 (보스 스폰용)
 
 // ─── 스킬 / 연습장(허수아비) 상태 ──────────────────────
 const dummies: Record<string, Dummy[]> = {}; // workshop mapId -> dummies
@@ -107,16 +115,116 @@ const registry = new CastRegistry();
 const skillCtx: SkillContext = {
   players, monsters, dummies, workshopRooms, registry,
   playZoneOf: (room) => roomPlayZone[room] ?? 80,
+  onBossDefeated: (room, label) => onBossDefeated(room, label),
+  damageAllowed: (room) => damageAllowed(rounds[room]),
 };
 
-/** 방이 비었으면 연습장 관련 상태를 정리한다 */
+const playersIn = (room: string) => Object.values(players).filter(p => p.mapId === room);
+
+/** 방이 비었으면 그 방의 상태(연습장, 라운드, 보스)를 모두 정리한다 */
 const releaseRoomIfEmpty = (room: string, leavingId: string) => {
   const remaining = Object.values(players).filter(p => p.id !== leavingId && p.mapId === room).length;
   if (remaining > 0) return;
   delete dummies[room];
   workshopRooms.delete(room);
   delete roomPlayZone[room];
+  delete rounds[room];
+  delete roomMapConfig[room];
+  delete monsters[room];
+  console.log(`[Round] 맵 ${room} 비어있음. 라운드/보스 정리.`);
 };
+
+const emitRound = (room: string) => {
+  const r = rounds[room];
+  if (r) io.to(room).emit('ROUND_STATE', toRoundState(r, Date.now()));
+};
+
+/** 현재 라운드에 맞는 보스를 스폰한다. DB 조회 중 상태가 바뀌면 포기한다. */
+const spawnBoss = async (room: string) => {
+  const roundNo = rounds[room]?.round;
+  const config = roomMapConfig[room];
+  if (!roundNo || !config) return;
+  try {
+    const limit = config.playZone || 80;
+    const termRecord = await MonsterTermModel.findRandom();
+    const monsterConfig = config.monsterId ? await MonsterModel.findById(config.monsterId) : null;
+
+    const r = rounds[room];
+    if (!r || r.phase !== 'fighting' || r.round !== roundNo || monsters[room]) return;
+
+    const stats = bossStatsFor(roundNo, playersIn(room).length, {
+      hp: monsterConfig?.hp || 300,
+      speed: monsterConfig?.speed || 0.8,
+    });
+    const monster = {
+      id: 'boss_slime',
+      mapId: room,
+      name: monsterConfig?.name || 'Boss Slime',
+      glbFile: monsterConfig?.glbFile || 'monster.glb',
+      position: {
+        x: (Math.random() - 0.5) * limit * 0.8,
+        y: 5,
+        z: (Math.random() - 0.5) * limit * 0.8,
+      },
+      targetId: null,
+      speed: stats.speed,
+      baseSpeed: stats.speed,
+      alive: true,
+      hp: stats.hp,
+      maxHp: stats.hp,
+      scale: monsterConfig?.scale || 1.0,
+      term: termRecord?.term,
+      termDesc: termRecord?.description,
+    };
+    monsters[room] = monster;
+    console.log(`[MonsterSpawn] Map:${room}, Round:${roundNo}, Name:${monster.name}, HP:${monster.hp}`);
+    io.to(room).emit('MONSTER_SPAWN', monster);
+  } catch (err) {
+    console.error('[SPAWN] Failed to spawn monster:', err);
+    const r = rounds[room];
+    if (r && spawnFailed(r, roundNo, Date.now())) emitRound(room); // 3초 뒤 다시 시도
+  }
+};
+
+/** 휴식 시작: 방 전원을 HP 100으로. 쓰러진 사람은 랜덤 위치에서 부활 */
+const reviveAll = (room: string) => {
+  for (const p of playersIn(room)) {
+    if (!(p.hp > 0)) {
+      p.hp = 100;
+      delete p.downedAt;
+      p.position = pickRespawnPos(roomPlayZone[room] ?? 80, null);
+      io.to(room).emit('PLAYER_RESPAWN', { id: p.id, hp: p.hp, position: p.position });
+    } else if (p.hp < 100) {
+      p.hp = 100;
+      io.to(room).emit('PLAYER_DAMAGED', {
+        targetId: p.id, hp: p.hp, shooterId: 'system_heal', direction: { x: 0, y: 0, z: 0 },
+      });
+    }
+  }
+};
+
+/** 보스 처치 공통 처리 (총/스킬). 같은 틱에 두 번 불려도 한 번만 처리된다. */
+function onBossDefeated(room: string, label: string) {
+  const m = monsters[room];
+  if (!m) return;
+  m.alive = false;
+  m.hp = 0;
+  delete monsters[room];
+  io.to(room).emit('MONSTER_DEFEATED', { id: m.id });
+
+  const r = rounds[room];
+  if (!r) {
+    io.to(room).emit('CHAT_MESSAGE', { sender: 'System', text: '보스 슬라임을 물리쳤습니다!' });
+    return;
+  }
+  if (bossKilled(r, Date.now())) {
+    io.to(room).emit('CHAT_MESSAGE', {
+      sender: 'System',
+      text: `★ 라운드 ${r.round} 클리어! 마지막 한 방: ${label} · 최고 기록 라운드 ${r.best}`,
+    });
+    emitRound(room);
+  }
+}
 
 /** 맵별 접속자 수를 전체 소켓에 broadcast */
 const broadcastMapPlayers = () => {
@@ -186,6 +294,11 @@ io.on('connection', (socket: Socket) => {
     // 룸 입장
     socket.join(mapIdStr);
     players[socket.id].mapId = mapIdStr;
+    // 쓰러진 채로 맵을 옮기면 시작하자마자 전멸 판정되지 않도록 되살린다
+    if (!(players[socket.id].hp > 0)) {
+      players[socket.id].hp = 100;
+      delete players[socket.id].downedAt;
+    }
     roomPlayZone[mapIdStr] = mapConfig.playZone || 80;
 
     // 1. MAP_CONFIG 먼저 전송
@@ -206,10 +319,7 @@ io.on('connection', (socket: Socket) => {
     // 맵별 접속자 수 갱신 브로드캐스트
     broadcastMapPlayers();
 
-    // 4. 슬라임 스폰 로직 (맵에 슬라임이 없고 타이머도 없을 때 소환 시도)
-    const playersInMap = Object.values(players).filter(p => p.mapId === mapIdStr).length;
-    console.log(`[DEBUG] Map: ${mapIdStr}, Players: ${playersInMap}, MonsterExists: ${!!monsters[mapIdStr]}`);
-
+    // 4. 라운드 / 연습장 처리
     if (!mapConfig.isWorkshop && workshopRooms.has(mapIdStr)) {
       // 어드민이 연습장 설정을 끈 경우
       workshopRooms.delete(mapIdStr);
@@ -217,60 +327,19 @@ io.on('connection', (socket: Socket) => {
     }
 
     if (mapConfig.isWorkshop) {
-      // 연습장: 보스 대신 허수아비
+      // 연습장: 보스와 라운드 대신 허수아비
+      delete rounds[mapIdStr];
+      delete monsters[mapIdStr];
       workshopRooms.add(mapIdStr);
       dummies[mapIdStr] ??= createDummies();
       socket.emit('DUMMY_STATE', {
         dummies: dummies[mapIdStr].map(d => ({ id: d.id, position: d.position })),
       });
-    } else if (!monsters[mapIdStr] && !spawnTimers[mapIdStr]) {
-      console.log(`[DEBUG] Slime spawn timer started (5s)... Map: ${mapIdStr}`);
-      spawnTimers[mapIdStr] = setTimeout(async () => {
-        try {
-          const config = mapConfig;
-          const limit = config.playZone || 80;
-          const termRecord = await MonsterTermModel.findRandom();
-          
-          // 맵에 지정된 몬스터 정보 가져오기
-          let monsterConfig = null;
-          if (config.monsterId) {
-            monsterConfig = await MonsterModel.findById(config.monsterId);
-          }
-
-          const monster = {
-            id: 'boss_slime',
-            mapId: mapIdStr,
-            name: monsterConfig?.name || 'Boss Slime',
-            glbFile: monsterConfig?.glbFile || 'monster.glb', // 기본값
-            position: {
-              x: (Math.random() - 0.5) * limit * 0.8,
-              y: 5,
-              z: (Math.random() - 0.5) * limit * 0.8
-            },
-            targetId: null,
-            speed: monsterConfig?.speed || 0.8,
-            baseSpeed: monsterConfig?.speed || 0.8,
-            alive: true,
-            hp: monsterConfig?.hp || 300,
-            maxHp: monsterConfig?.hp || 300,
-            scale: monsterConfig?.scale || 1.0,
-            term: termRecord?.term,
-            termDesc: termRecord?.description,
-          };
-          monsters[mapIdStr] = monster;
-          console.log(`[MonsterSpawn] Map:${mapIdStr}, Name:${monster.name}, GLB:${monster.glbFile}, HP:${monster.hp}`);
-          io.to(mapIdStr).emit('MONSTER_SPAWN', monster);
-
-          console.log(`[DEBUG] Slime Spawned at X:${monster.position.x.toFixed(1)}, Z:${monster.position.z.toFixed(1)}`);
-        } catch (err) {
-          console.error('[SPAWN] Failed to spawn monster:', err);
-        } finally {
-          delete spawnTimers[mapIdStr];
-        }
-      }, 5000);
-    } else if (monsters[mapIdStr]) {
-      socket.emit('MONSTER_SPAWN', monsters[mapIdStr]);
-      console.log(`[DEBUG] Existing Slime found and sent to client. Map: ${mapIdStr}`);
+    } else {
+      roomMapConfig[mapIdStr] = mapConfig;
+      const round = (rounds[mapIdStr] ??= createRound(Date.now()));
+      socket.emit('ROUND_STATE', toRoundState(round, Date.now()));
+      if (monsters[mapIdStr]) socket.emit('MONSTER_SPAWN', monsters[mapIdStr]);
     }
 
     console.log(`플레이어 ${socket.id} → 맵 ${mapIdStr} 입장`);
@@ -301,6 +370,7 @@ io.on('connection', (socket: Socket) => {
     const player = players[socket.id];
     if (!player || !player.mapId) return;
     const room = player.mapId;
+    if (!(player.hp > 0)) return; // 쓰러진 사람의 총알은 무효
     const damage = Math.min(40, Math.max(10, Number(data.damage) || 0));
 
     if (data.targetId === 'boss_slime') {
@@ -310,11 +380,7 @@ io.on('connection', (socket: Socket) => {
         // monster.scale = Math.max(0.15, monster.hp / monster.maxHp); // 크기 감소 로직 삭제
 
         if (monster.hp <= 0) {
-          monster.hp = 0;
-          monster.alive = false;
-          io.to(room).emit('MONSTER_DEFEATED', { id: monster.id });
-          delete monsters[room];
-          io.to(room).emit('CHAT_MESSAGE', { sender: 'System', text: '보스 슬라임을 물리쳤습니다!' });
+          onBossDefeated(room, String(player.name || '익명'));
         } else {
           io.to(room).emit('MONSTER_DAMAGED', { id: monster.id, hp: monster.hp, maxHp: monster.maxHp, scale: 1.0 });
         }
@@ -322,6 +388,7 @@ io.on('connection', (socket: Socket) => {
       return;
     }
 
+    if (!damageAllowed(rounds[room])) return; // 휴식/배너 중에는 PvP 피해 없음
     const target = players[data.targetId];
     if (target && target.hp > 0 && target.mapId === room) {
       target.hp -= damage;
@@ -373,25 +440,60 @@ io.on('connection', (socket: Socket) => {
     if (mapId) {
       io.to(mapId).emit('player_left', socket.id);
       releaseRoomIfEmpty(mapId, socket.id);
-
-      // 해당 맵에 아무도 없으면 몬스터 및 타이머 제거
-      const remaining = Object.values(players).filter(p => (p.id !== socket.id) && (p.mapId === mapId)).length;
-      if (remaining === 0) {
-        if (spawnTimers[mapId]) {
-          clearTimeout(spawnTimers[mapId]);
-          delete spawnTimers[mapId];
-        }
-        delete monsters[mapId];
-        console.log(`[Monster] 맵 ${mapId} 비어있음. 몬스터 제거.`);
-      }
     }
     delete players[socket.id];
     broadcastMapPlayers();
   });
 });
 
-// ─── 몬스터 AI 및 충돌감지 루프 (약 100ms 마다) ─────────────
+// ─── 라운드 진행 + 몬스터 AI 및 충돌감지 루프 (약 100ms 마다) ─────────────
 setInterval(() => {
+  const now = Date.now();
+  for (const room in rounds) {
+    const r = rounds[room];
+    if (!r) continue;
+    const action = tickRound(r, now);
+    if (action === 'spawn') {
+      emitRound(room);
+      void spawnBoss(room);
+    } else if (action === 'startBreak') {
+      reviveAll(room);
+      emitRound(room);
+    }
+
+    // 쓰러짐 추적 (총/스킬/보스 접촉 등 모든 경로를 한 곳에서)
+    const inRoom = playersIn(room);
+    for (const p of inRoom) {
+      if (syncDowned(p, now) === 'downed' && r.phase === 'fighting') {
+        io.to(room).emit('PLAYER_DOWNED', {
+          id: p.id, respawnAt: p.downedAt + ROUND_TIMING.autoReviveMs, serverNow: now,
+        });
+      }
+    }
+
+    if (r.phase === 'fighting' && isWipe(inRoom) && wiped(r, now)) {
+      const m = monsters[room];
+      if (m) {
+        m.alive = false;
+        delete monsters[room];
+        io.to(room).emit('MONSTER_DEFEATED', { id: m.id });
+      }
+      io.to(room).emit('CHAT_MESSAGE', { sender: 'System', text: `모두 쓰러졌어요… 라운드 ${r.round} 다시 도전!` });
+      emitRound(room);
+    }
+
+    // 자동 부활 (전멸 판정 뒤에 해야 혼자일 때는 패배가 된다)
+    if (r.phase === 'fighting') {
+      for (const p of inRoom) {
+        if (!shouldAutoRevive(p, now)) continue;
+        p.hp = 100;
+        delete p.downedAt;
+        p.position = pickRespawnPos(roomPlayZone[room] ?? 80, monsters[room]?.position ?? null);
+        io.to(room).emit('PLAYER_RESPAWN', { id: p.id, hp: p.hp, position: p.position });
+      }
+    }
+  }
+
   for (const mapId in monsters) {
     const monster = monsters[mapId];
     if (!monster || !monster.alive) continue;
@@ -399,13 +501,7 @@ setInterval(() => {
     // 1. 타겟 또는 플레이어 추적
     const roomPlayers = Object.values(players).filter(p => p.mapId === mapId && p.hp > 0);
     if (roomPlayers.length === 0) {
-      if (Object.values(players).filter(p => p.mapId === mapId).length > 0) {
-          // 모든 플레이어가 죽음 -> 몬스터 승리
-          io.to(mapId).emit('MONSTER_WIN', { message: 'The Boss Slime wins!' });
-          monster.alive = false; // 한 번만 방송되도록
-          setTimeout(() => { monster.alive = true; }, 5000); // 5초 뒤 다시 활동
-      }
-      continue;
+      continue; // 전멸 처리는 위 라운드 루프가 한다
     }
 
     // 가장 가까운 플레이어 찾기

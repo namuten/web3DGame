@@ -20,6 +20,8 @@ import { addPartyMember, updatePartyMemberHP, removePartyMember } from '../ui/pa
 import { renderSnapshot } from '../ui/characterSelect';
 import { soundManager } from '../audio/soundManager';
 import { tts } from '../tts/tts';
+import { setRoundState, setBossName, showDowned, hideDowned } from '../ui/roundHUD';
+import { showDownedTag, hideDownedTag, hideAllDownedTags } from '../game/downedTag';
 import { registerPlayerVoice, getVoiceOptions, unregisterPlayerVoice } from '../tts/characterVoices';
 
 // autoConnect: false → 이름 입력 후 수동 연결 (이름을 쿼리로 전달)
@@ -166,6 +168,7 @@ socket.on('SHOOT', (data: {
 socket.on('player_left', (id: string) => {
   if (otherPlayers[id]) {
     removeChatBubble(otherPlayers[id]);
+    hideDownedTag(otherPlayers[id]);
     scene.remove(otherPlayers[id]);
     delete otherPlayers[id];
     delete nameTags[id];
@@ -182,9 +185,11 @@ socket.on('PLAYER_DAMAGED', (data: { targetId: string, hp: number, shooterId: st
     // 내가 맞았을 때
     import('../game/player').then(m => m.applyDamage(data.hp, dir));
     updatePartyMemberHP('local', data.hp);
+    if (data.hp > 0) hideDowned(); // 친구가 살려줌
   } else if (otherPlayers[data.targetId]) {
     // 남이 맞았을 때
     updatePartyMemberHP(data.targetId, data.hp);
+    if (data.hp > 0) hideDownedTag(otherPlayers[data.targetId]);
   }
 });
 
@@ -193,9 +198,11 @@ socket.on('PLAYER_RESPAWN', (data: { id: string, hp: number, position: { x: numb
   if (data.id === socket.id) {
     import('../game/player').then(m => m.respawnPlayer(data.hp, data.position));
     updatePartyMemberHP('local', data.hp);
+    hideDowned();
   } else if (otherPlayers[data.id]) {
     otherPlayers[data.id].position.set(data.position.x, data.position.y, data.position.z);
     updatePartyMemberHP(data.id, data.hp);
+    hideDownedTag(otherPlayers[data.id]);
   }
 });
 
@@ -293,6 +300,7 @@ export const sendShoot = (origin: THREE.Vector3, direction: THREE.Vector3) => {
 
 socket.on('MONSTER_SPAWN', (data: MonsterData) => {
   monsterManager.spawn(data);
+  setBossName(data.name ?? '');
   const msg = '도망가세요!';
   appendMessage('Boss Slime', msg, '#ff0000');
 
@@ -330,20 +338,15 @@ socket.on('MONSTER_DEFEATED', (_data: { id: string }) => {
   // 이펙트나 UI 처리가 필요하다면 추가
 });
 
-socket.on('MONSTER_WIN', (data: { message: string }) => {
-  appendMessage('Boss Slime', '모든 플레이어를 처치했습니다! 슬라임 승리!', '#ff0000');
+// 협동 보스 라운드 상태 / 쓰러짐 안내
+socket.on('ROUND_STATE', (data: { phase: string; round: number; best: number; phaseEndsAt: number; serverNow: number }) => {
+  setRoundState(data);
+  if (data.phase !== 'fighting') hideAllDownedTags();
+});
 
-  // UI 오버레이 표시 (나중에 고도화 가능)
-  const overlay = document.createElement('div');
-  overlay.style.cssText = `
-        position: fixed; top: 50%; left: 50%; translate: -50% -50%;
-        color: white; font-size: 40px; font-weight: bold; background: rgba(0,0,0,0.8);
-        padding: 40px; border-radius: 20px; text-shadow: 0 0 10px red;
-        z-index: 10000;
-    `;
-  overlay.textContent = data.message;
-  document.body.appendChild(overlay);
-  setTimeout(() => { if (overlay.parentNode) overlay.remove(); }, 4000);
+socket.on('PLAYER_DOWNED', (data: { id: string; respawnAt: number; serverNow: number }) => {
+  if (data.id === socket.id) showDowned(data.respawnAt, data.serverNow);
+  else if (otherPlayers[data.id]) showDownedTag(otherPlayers[data.id], data.respawnAt, data.serverNow);
 });
 
 export const joinMap = (mapId: number) => {

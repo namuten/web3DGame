@@ -14,6 +14,16 @@ import monsterTermRoutes from './routes/monsterTerms.js';
 import { ensureTable as ensureMonsterTable } from './models/Monster.js';
 import * as MonsterModel from './models/Monster.js';
 import monsterRoutes from './routes/monsters.js';
+import { ensureTable as ensureSkillTable, seedDefaults as seedDefaultSkills } from './models/Skill.js';
+import skillRoutes from './routes/skills.js';
+import adminSkillRoutes from './routes/adminSkills.js';
+import { requireAdmin } from './middleware/adminAuth.js';
+import { CastRegistry } from './skills/castRegistry.js';
+import { createDummies, stepDummies } from './skills/dummies.js';
+import type { Dummy } from './skills/dummies.js';
+import { effectiveSpeed } from './skills/monsterStatus.js';
+import { registerSkillHandlers, pruneSkillState } from './skills/socketHandlers.js';
+import type { SkillContext } from './skills/socketHandlers.js';
 
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -44,6 +54,18 @@ pool.getConnection()
     console.log('✅ monster_terms 테이블 준비 완료');
     await ensureMonsterTable();
     console.log('✅ monsters 테이블 준비 완료');
+    try {
+      await ensureSkillTable();
+      await seedDefaultSkills();
+      console.log('✅ skills 테이블 준비 완료');
+    } catch (err) {
+      console.error('⚠️ skills 테이블 준비 실패:', err);
+    }
+    try {
+      await MapModel.seedWorkshop();
+    } catch (err) {
+      console.warn('⚠️ 스킬 공방 맵 시드 실패:', err);
+    }
   })
 
   .catch((err: any) => console.error('❌ MySQL 연결 실패:', err));
@@ -53,6 +75,8 @@ app.use('/api/characters', characterRoutes);
 app.use('/api/maps', mapRoutes);
 app.use('/api/monster-terms', monsterTermRoutes);
 app.use('/api/monsters', monsterRoutes);
+app.use('/api/skills', skillRoutes);
+app.use('/api/admin/skills', requireAdmin, adminSkillRoutes);
 
 
 app.get('/', (_req, res) => res.send('OK'));
@@ -74,6 +98,25 @@ const players: Record<string, any> = {};
 // ─── 몬스터(슬라임) 상태 관리 ──────────────────────────
 const monsters: Record<string, any> = {}; // mapId -> Monster object
 const spawnTimers: Record<string, NodeJS.Timeout> = {}; // mapId -> Timer
+
+// ─── 스킬 / 연습장(허수아비) 상태 ──────────────────────
+const dummies: Record<string, Dummy[]> = {}; // workshop mapId -> dummies
+const workshopRooms = new Set<string>();
+const roomPlayZone: Record<string, number> = {};
+const registry = new CastRegistry();
+const skillCtx: SkillContext = {
+  players, monsters, dummies, workshopRooms, registry,
+  playZoneOf: (room) => roomPlayZone[room] ?? 80,
+};
+
+/** 방이 비었으면 연습장 관련 상태를 정리한다 */
+const releaseRoomIfEmpty = (room: string, leavingId: string) => {
+  const remaining = Object.values(players).filter(p => p.id !== leavingId && p.mapId === room).length;
+  if (remaining > 0) return;
+  delete dummies[room];
+  workshopRooms.delete(room);
+  delete roomPlayZone[room];
+};
 
 /** 맵별 접속자 수를 전체 소켓에 broadcast */
 const broadcastMapPlayers = () => {
@@ -113,6 +156,8 @@ io.on('connection', (socket: Socket) => {
   // 로비에 있는 클라이언트들에게 맵별 접속자 수 전송
   broadcastMapPlayers();
 
+  registerSkillHandlers(io, socket, skillCtx);
+
   // ─── JOIN_MAP: 맵 선택 후 입장 ─────────────────────
   socket.on('JOIN_MAP', async (data: { mapId: any }) => {
     const mapId = Number(data.mapId);
@@ -128,15 +173,20 @@ io.on('connection', (socket: Socket) => {
 
     console.log(`[Socket] 맵 발견: "${mapConfig.name}", 클라이언트에 MAP_CONFIG 전송`);
     const mapIdStr = String(mapConfig.id);
+    if (!players[socket.id]) return; // 조회 중 접속 해제됨
 
     // 기존 룸이 있다면 나가기 (안전장치)
     if (players[socket.id].mapId) {
-        socket.leave(players[socket.id].mapId);
+        const prevRoom = players[socket.id].mapId;
+        socket.leave(prevRoom);
+        registry.dropCasts(socket.id); // 쿨타임은 유지 (재입장으로 쿨타임 초기화 방지)
+        if (prevRoom !== mapIdStr) releaseRoomIfEmpty(prevRoom, socket.id);
     }
 
     // 룸 입장
     socket.join(mapIdStr);
     players[socket.id].mapId = mapIdStr;
+    roomPlayZone[mapIdStr] = mapConfig.playZone || 80;
 
     // 1. MAP_CONFIG 먼저 전송
     socket.emit('MAP_CONFIG', mapConfig);
@@ -158,10 +208,23 @@ io.on('connection', (socket: Socket) => {
 
     // 4. 슬라임 스폰 로직 (맵에 슬라임이 없고 타이머도 없을 때 소환 시도)
     const playersInMap = Object.values(players).filter(p => p.mapId === mapIdStr).length;
-    socket.emit('CHAT_MESSAGE', { sender: 'SYSTEM_DEBUG', text: `[DEBUG] Map: ${mapIdStr}, Players: ${playersInMap}, MonsterExists: ${!!monsters[mapIdStr]}` });
-    
-    if (!monsters[mapIdStr] && !spawnTimers[mapIdStr]) {
-      socket.emit('CHAT_MESSAGE', { sender: 'SYSTEM_DEBUG', text: `[DEBUG] Slime spawn timer started (5s)...` });
+    console.log(`[DEBUG] Map: ${mapIdStr}, Players: ${playersInMap}, MonsterExists: ${!!monsters[mapIdStr]}`);
+
+    if (!mapConfig.isWorkshop && workshopRooms.has(mapIdStr)) {
+      // 어드민이 연습장 설정을 끈 경우
+      workshopRooms.delete(mapIdStr);
+      delete dummies[mapIdStr];
+    }
+
+    if (mapConfig.isWorkshop) {
+      // 연습장: 보스 대신 허수아비
+      workshopRooms.add(mapIdStr);
+      dummies[mapIdStr] ??= createDummies();
+      socket.emit('DUMMY_STATE', {
+        dummies: dummies[mapIdStr].map(d => ({ id: d.id, position: d.position })),
+      });
+    } else if (!monsters[mapIdStr] && !spawnTimers[mapIdStr]) {
+      console.log(`[DEBUG] Slime spawn timer started (5s)... Map: ${mapIdStr}`);
       spawnTimers[mapIdStr] = setTimeout(async () => {
         try {
           const config = mapConfig;
@@ -186,6 +249,7 @@ io.on('connection', (socket: Socket) => {
             },
             targetId: null,
             speed: monsterConfig?.speed || 0.8,
+            baseSpeed: monsterConfig?.speed || 0.8,
             alive: true,
             hp: monsterConfig?.hp || 300,
             maxHp: monsterConfig?.hp || 300,
@@ -197,7 +261,7 @@ io.on('connection', (socket: Socket) => {
           console.log(`[MonsterSpawn] Map:${mapIdStr}, Name:${monster.name}, GLB:${monster.glbFile}, HP:${monster.hp}`);
           io.to(mapIdStr).emit('MONSTER_SPAWN', monster);
 
-          io.to(mapIdStr).emit('CHAT_MESSAGE', { sender: 'SYSTEM_DEBUG', text: `[DEBUG] Slime Spawned at X:${monster.position.x.toFixed(1)}, Z:${monster.position.z.toFixed(1)}` });
+          console.log(`[DEBUG] Slime Spawned at X:${monster.position.x.toFixed(1)}, Z:${monster.position.z.toFixed(1)}`);
         } catch (err) {
           console.error('[SPAWN] Failed to spawn monster:', err);
         } finally {
@@ -206,7 +270,7 @@ io.on('connection', (socket: Socket) => {
       }, 5000);
     } else if (monsters[mapIdStr]) {
       socket.emit('MONSTER_SPAWN', monsters[mapIdStr]);
-      socket.emit('CHAT_MESSAGE', { sender: 'SYSTEM_DEBUG', text: `[DEBUG] Existing Slime found and sent to client.` });
+      console.log(`[DEBUG] Existing Slime found and sent to client. Map: ${mapIdStr}`);
     }
 
     console.log(`플레이어 ${socket.id} → 맵 ${mapIdStr} 입장`);
@@ -237,11 +301,12 @@ io.on('connection', (socket: Socket) => {
     const player = players[socket.id];
     if (!player || !player.mapId) return;
     const room = player.mapId;
+    const damage = Math.min(40, Math.max(10, Number(data.damage) || 0));
 
     if (data.targetId === 'boss_slime') {
       const monster = monsters[room];
       if (monster && monster.alive) {
-        monster.hp -= data.damage;
+        monster.hp -= damage;
         // monster.scale = Math.max(0.15, monster.hp / monster.maxHp); // 크기 감소 로직 삭제
 
         if (monster.hp <= 0) {
@@ -259,7 +324,7 @@ io.on('connection', (socket: Socket) => {
 
     const target = players[data.targetId];
     if (target && target.hp > 0 && target.mapId === room) {
-      target.hp -= data.damage;
+      target.hp -= damage;
       if (target.hp <= 0) target.hp = 0;
 
       // 데미지 발생 알림 브로드캐스트 (해당 룸에만)
@@ -276,11 +341,13 @@ io.on('connection', (socket: Socket) => {
   socket.on('CHAT_MESSAGE', (data: { text: string }) => {
     const player = players[socket.id];
     if (!player || !player.mapId) return;
+    const text = String(data?.text ?? '').slice(0, 200);
+    if (!text.trim()) return;
     
     socket.to(player.mapId).emit('CHAT_MESSAGE', {
         sender: player.name || '익명',
         senderId: socket.id,
-        text: data.text
+        text
     });
   });
 
@@ -302,9 +369,11 @@ io.on('connection', (socket: Socket) => {
   socket.on('disconnect', () => {
     console.log(`플레이어 접속 해제: ${socket.id}`);
     const mapId = players[socket.id]?.mapId;
+    registry.dropCaster(socket.id);
     if (mapId) {
       io.to(mapId).emit('player_left', socket.id);
-      
+      releaseRoomIfEmpty(mapId, socket.id);
+
       // 해당 맵에 아무도 없으면 몬스터 및 타이머 제거
       const remaining = Object.values(players).filter(p => (p.id !== socket.id) && (p.mapId === mapId)).length;
       if (remaining === 0) {
@@ -360,8 +429,9 @@ setInterval(() => {
       const scaleRadius = 5.0; // 스케일이 1.0으로 고정되었으므로 5.0 유지
 
       if (mag > 0.1) {
-        monster.position.x += (dx / mag) * monster.speed;
-        monster.position.z += (dz / mag) * monster.speed;
+        const speed = effectiveSpeed(monster, Date.now());
+        monster.position.x += (dx / mag) * speed;
+        monster.position.z += (dz / mag) * speed;
       }
 
       // 충돌(Touch) 감지: 거리 = scaleRadius 유닛 미만 (스케일에 비례)
@@ -385,13 +455,25 @@ setInterval(() => {
     // 모든 플레이어에게 위치 전송
     io.to(mapId).emit('MONSTER_UPDATE', { 
         id: monster.id, 
-        position: monster.position 
+        position: monster.position
+    });
+  }
+
+  // 연습장 허수아비 (연습장 방에는 몬스터가 없으므로 따로 돈다)
+  for (const room in dummies) {
+    const list = dummies[room];
+    if (!list) continue;
+    stepDummies(list, 100);
+    io.to(room).emit('DUMMY_STATE', {
+      dummies: list.map(d => ({ id: d.id, position: d.position })),
     });
   }
 }, 100);
 
 // ─── 주기적으로 플레이어 간 거리 체크 및 HP 회복 (1초 간격) ──────────
 setInterval(() => {
+  pruneSkillState(registry, Date.now());
+
   const playerIds = Object.keys(players);
   for (const id1 of playerIds) {
     const p1 = players[id1];
@@ -401,8 +483,8 @@ setInterval(() => {
     for (const id2 of playerIds) {
       if (id1 === id2) continue;
       const p2 = players[id2];
-      if (!p2) continue;
-      
+      if (!p2 || !(p2.hp > 0)) continue; // 쓰러진 플레이어는 회복해 줄 수 없다
+
       const dx = p1.position.x - p2.position.x;
       const dy = p1.position.y - p2.position.y;
       const dz = p1.position.z - p2.position.z;

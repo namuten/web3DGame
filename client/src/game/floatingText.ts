@@ -14,7 +14,7 @@ const floatingTexts: FloatingText[] = [];
  * 데미지 숫자를 생성하고 캐릭터 위에 띄웁니다.
  * offsetY 인자를 통해 충격 지점으로부터 얼마나 위로 띄울지 결정할 수 있습니다.
  */
-export const showDamageText = (pos: THREE.Vector3, amount: number, color: string = '#ffff00', offsetY: number = 3.5) => {
+export const showDamageText = (pos: THREE.Vector3, amount: number | string, color: string = '#ffff00', offsetY: number = 3.5) => {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -35,8 +35,9 @@ export const showDamageText = (pos: THREE.Vector3, amount: number, color: string
   ctx.shadowOffsetY = 4;
   
   // 외곽선과 텍스트 그리기
-  ctx.strokeText(amount.toString(), 256, 128);
-  ctx.fillText(amount.toString(), 256, 128);
+  const label = String(amount);
+  ctx.strokeText(label, 256, 128);
+  ctx.fillText(label, 256, 128);
   
   const texture = new THREE.CanvasTexture(canvas);
   texture.needsUpdate = true; // 텍스트 갱신 명시

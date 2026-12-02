@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import * as MonsterTerm from '../models/MonsterTerm.js';
+import { requireAdmin } from '../middleware/adminAuth.js';
 
 const router = Router();
 
@@ -15,7 +16,7 @@ router.get('/', async (_req: Request, res: Response) => {
 });
 
 // 생성
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { term, description } = req.body;
     if (!term || typeof term !== 'string' || term.trim() === '') {
@@ -38,7 +39,7 @@ router.post('/', async (req: Request, res: Response) => {
 });
 
 // 수정
-router.put('/:id', async (req: Request, res: Response) => {
+router.put('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
     if (isNaN(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
@@ -71,7 +72,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 });
 
 // 삭제
-router.delete('/:id', async (req: Request, res: Response) => {
+router.delete('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
     if (isNaN(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });

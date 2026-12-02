@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "build": "tsc",
+    "test": "vitest run",
     "start": "node dist/index.js",
     "dev": "tsx --env-file=.env src/index.ts",
     "migrate": "tsx --env-file=.env scripts/migrate-mongo-to-mysql.ts"
@@ -30,6 +31,7 @@
     "mongodb": "^6.0.0",
     "ts-node": "^10.9.2",
     "tsx": "^4.21.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }

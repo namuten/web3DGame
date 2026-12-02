@@ -6,7 +6,7 @@ import { setupEnvMap } from './engine/envMap';
 import { camera } from './engine/camera';
 import { soundManager } from './audio/soundManager';
 import { initWorld, worldCollidables, updateWorld } from './game/world';
-import { initPlayer, updatePlayer, playerMesh, characterModel } from './game/player';
+import { initPlayer, updatePlayer, playerMesh, characterModel, applyStatusEffect } from './game/player';
 import {
   broadcastLocalPosition,
   sendChatMessage,
@@ -16,6 +16,11 @@ import {
   onMapConfig,
   onMapPlayers,
   socket,
+  onSkillCast,
+  onSkillRejected,
+  onStatusEffect,
+  onDummyState,
+  onDummyHit,
 } from './network/socket';
 import { initHUD } from './ui/hud';
 import { initPartyUI, clearParty } from './ui/partyUI';
@@ -33,6 +38,21 @@ import {
 import { showChatBubble, updateChatBubbles } from './game/chatBubble';
 import { monsterManager } from './game/monster';
 import { updateFloatingTexts } from './game/floatingText';
+import { loadLibrary } from './skills/library';
+import { pruneMissing } from './skills/loadout';
+import {
+  initSkillInput,
+  spawnCast,
+  cancelPendingCast,
+  updateSkills,
+  clearSkills,
+  setKnownHp,
+  showPlayerHpChange,
+} from './skills/runtime';
+import { initHotbar } from './skills/hotbar';
+import { showSkillNumber } from './skills/visuals';
+import { initWorkshopPanel } from './skills/workshopPanel';
+import { setDummyState, getDummyMeshes, updateDummies, clearDummies } from './game/dummies';
 
 // 화면에 렌더러 등록
 mountRenderer('app');
@@ -67,6 +87,39 @@ setDamageCallback((targetId: string, damage: number, direction: THREE.Vector3) =
   });
 });
 
+// ─── 커스텀 스킬 ──────────────────────────────────────────
+// 소켓 구독은 여기서 한 번만 등록한다 (헬퍼들이 중복 제거를 하지 않음)
+initSkillInput();
+initHotbar();
+loadLibrary()
+  .then((list) => pruneMissing(new Set(list.map(s => s.id))))
+  .catch((err) => console.warn('[Skills] library load failed:', err));
+
+onSkillCast(spawnCast);
+onSkillRejected((ev) => cancelPendingCast(ev.skillId));
+onStatusEffect((ev) => {
+  if (ev.targetId !== socket.id) return;
+  const dir = new THREE.Vector3(ev.direction.x, ev.direction.y, ev.direction.z);
+  applyStatusEffect(ev.kind, ev.durationMs, ev.force, dir);
+});
+onDummyState(setDummyState);
+onDummyHit((ev) => {
+  const mesh = getDummyMeshes().find(m => m.userData.dummyId === ev.dummyId);
+  if (mesh) showSkillNumber(mesh.position, ev.kind, ev.amount, 3);
+});
+
+// HP 변화 숫자 표시용으로 알려진 HP를 추적
+socket.on('current_players', (players: Record<string, { hp?: number }>) => {
+  for (const id in players) if (typeof players[id].hp === 'number') setKnownHp(id, players[id].hp!);
+});
+socket.on('player_joined', (p: { id: string; hp?: number }) => {
+  if (typeof p.hp === 'number') setKnownHp(p.id, p.hp);
+});
+socket.on('PLAYER_RESPAWN', (d: { id: string; hp: number }) => setKnownHp(d.id, d.hp));
+socket.on('PLAYER_DAMAGED', (d: { targetId: string; hp: number; shooterId: string }) => {
+  showPlayerHpChange(d.targetId, d.hp, d.shooterId);
+});
+
 const clock = new THREE.Clock();
 
 const animate = () => {
@@ -75,6 +128,8 @@ const animate = () => {
   const time = clock.getElapsedTime();
   updatePlayer(deltaTime);
   updateBullets(deltaTime);
+  updateSkills(deltaTime);
+  updateDummies(deltaTime);
   updateChatBubbles(deltaTime);
   updateFloatingTexts(deltaTime);
   updateWorld(time);
@@ -85,7 +140,9 @@ const animate = () => {
 
 // ─── 시작 흐름 ────────────────────────────────────────
 // 1. 캐릭터 선택
+let localPlayerName = '';
 showCharacterSelect().then((selection) => {
+  localPlayerName = selection.playerName;
   // 2. 소켓 연결 (캐릭터 auth 포함)
   const myTag = createNameTag(selection.playerName);
   myTag.name = 'nameTag';
@@ -109,7 +166,10 @@ showCharacterSelect().then((selection) => {
     onMapConfig((config) => {
       // 5. 맵 초기화
       clearParty(); // 클리어 파티
+      clearSkills();
+      clearDummies();
       initWorld(config);
+      if (config.isWorkshop) initWorkshopPanel(localPlayerName);
       if (config.bgmFile) {
         soundManager.playBGM(config.bgmFile);
       } else {

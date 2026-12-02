@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import * as Character from '../models/Character.js';
+import { requireAdmin } from '../middleware/adminAuth.js';
 
 const router = Router();
 
@@ -27,7 +28,7 @@ router.get('/:id', async (req: Request, res: Response) => {
 });
 
 // 생성
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { name, description, bodyColor, flowerColor, visorColor, flowerType, visorType } = req.body;
     if (!name || !bodyColor || !flowerColor || !visorColor || !flowerType || !visorType) {
@@ -41,7 +42,7 @@ router.post('/', async (req: Request, res: Response) => {
 });
 
 // 수정
-router.put('/:id', async (req: Request, res: Response) => {
+router.put('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
     const character = await Character.update(id, req.body);
@@ -53,7 +54,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 });
 
 // 삭제
-router.delete('/:id', async (req: Request, res: Response) => {
+router.delete('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
     const deleted = await Character.remove(id);

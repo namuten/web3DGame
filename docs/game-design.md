@@ -11,7 +11,7 @@
 |---|---|
 | 장르 | 3인칭 멀티플레이어 TPS (Third-Person Shooter) |
 | 플레이어 수 | 제한 없음 (단일 Lobby 룸) |
-| 승리 조건 | 현재 없음 (자유 전투 데스매치) |
+| 승리 조건 | 현재 없음 (자유 전투 데스매치). 보스는 기본 공격이나 스킬로 쓰러뜨린다 (스킬은 [9. 스킬 시스템](#9-스킬-시스템) 참고) |
 | 시점 | 3인칭 오비탈 카메라 |
 
 ---
@@ -74,7 +74,7 @@
 | 수명 | 2.5초 | `bullets.ts: BULLET_LIFETIME` |
 | 크기 | 반지름 0.5 (구체) | - |
 | 동시 발사 수 | 1발 (로컬 플레이어) | `fireBullet()` |
-| 발사 키 | F키 / 마우스 좌클릭 | `initBulletInput()` |
+| 발사 키 | F키 / 마우스 좌클릭 (스킬은 1·2·3키, 9절 참고) | `initBulletInput()` |
 | 발사 기점 | 꽃 위치 (y=2.4) + 앙각 보정 | - |
 | 컬러 | 발사자 플레이어 컬러와 동일 | - |
 | 광원 | PointLight (강도 5, 범위 6) | - |
@@ -106,7 +106,7 @@ hitObj.userData.playerId (상위 오브젝트까지 순회)
 | 항목 | 값 | 위치 |
 |---|---|---|
 | 초기 HP | 100 | 서버/클라이언트 공통 |
-| 탄환 데미지 | 15 | `bullets.ts: TAKE_DAMAGE` |
+| 탄환 데미지 | 15 (서버가 10~40으로 제한) | `bullets.ts: TAKE_DAMAGE`, `server/src/index.ts` |
 | 사망 기준 | hp ≤ 0 | 서버 처리 |
 | 리스폰 HP | 100 (풀 회복) | `server/src/index.ts` |
 | 리스폰 위치 | 랜덤 (-10 ~ +10, y=1) | 서버 랜덤 생성 |
@@ -151,6 +151,7 @@ hitObj.userData.playerId (상위 오브젝트까지 순회)
 | `TAKE_DAMAGE` | targetId, damage(15), shooterId, direction | 명중 시 전송 |
 | `CHAT_MESSAGE` | text | 채팅 전송 |
 | `SET_NAME` | name | 이름 변경 |
+| `USE_SKILL` / `SKILL_HIT` | 9절 참고 | 스킬 사용 / 명중 보고 |
 
 ### 서버 → 클라이언트
 
@@ -164,6 +165,7 @@ hitObj.userData.playerId (상위 오브젝트까지 순회)
 | `PLAYER_DAMAGED` | targetId, hp, shooterId, direction | 데미지 결과 |
 | `PLAYER_RESPAWN` | id, hp, position | 리스폰 |
 | `PLAYER_NAME` | id, name | 이름 동기화 |
+| `SKILL_CAST` 등 | 9절 참고 | 스킬 관련 이벤트 |
 
 ---
 
@@ -208,3 +210,111 @@ hitObj.userData.playerId (상위 오브젝트까지 순회)
 - [ ] HP 회복 아이템 (맵에 스폰)
 - [ ] 탄약 아이템 (발사 제한 도입 시)
 - [ ] 스피드 부스트 아이템
+
+---
+
+## 9. 스킬 시스템
+
+플레이어가 직접 스킬을 만들어 쓰는 시스템이다. F키 기본 공격은 그대로 있고, 스킬은 그 위에 더해진 것이다.
+
+### 9-1. 조작
+
+| 키 | 동작 |
+|---|---|
+| F키 / 마우스 좌클릭 | 기본 공격 (원래대로) |
+| 1, 2, 3키 | 장착한 스킬 칸 1·2·3번 사용 |
+| 스킬 공방에서 1키 | 장착한 스킬 대신 지금 만들고 있는 **초안(draft)** 을 사용 (공방에서만 가능) |
+
+- 스킬 칸 장착 정보는 브라우저 `localStorage`(`skillSlots`)에 스킬 id로 저장된다.
+- 쓰러진 상태(HP 0)에서는 스킬을 쓸 수 없다. 입력 칸에 글자를 치는 중에도 안 나간다.
+- 로비의 "스킬 공방" 버튼으로 연습장 맵에 들어간다. 연습장에는 보스가 없고 연습용 허수아비(dummy)가 있다.
+
+### 9-2. 스킬 부품
+
+| 부품 | 선택지 |
+|---|---|
+| 모양(shape) | `ball`(공), `zone`(장판) |
+| 움직임(motion) | `straight`(직선), `homing`(유도), `burst`(폭발). 공은 3개 모두, 장판은 직선·폭발만 가능 |
+| 효과(effect) | `damage`(피해), `heal`(회복), `slow`(둔화), `knockback`(밀치기) |
+| 크기(size) | `small` 0.3, `normal` 0.5, `large` 0.8 (공의 반지름) |
+| 색 | `#rrggbb` 형식 |
+| 이름 | 1~12글자, 금칙어 포함 불가 |
+
+### 9-3. 포인트와 계산식
+
+능력치 4개(power, speed, range, cooldown)는 0 이상의 정수이고, **합계가 100 이하**여야 한다 (`POINT_BUDGET`). 실제 값은 아래 식으로 계산된다 (`deriveStats`).
+
+| 결과 | 식 |
+|---|---|
+| 효과량 (피해·회복량) | `5 + power × 0.5` |
+| 쿨타임 | `max(2000ms, 8000 − cooldown × 60)` (최소 2초) |
+| 탄속 | `10 + speed × 0.3` |
+| 최대 거리 | `15 + range × 0.5` |
+| 범위 반지름 | 장판: `2 + range × 0.06` / 폭발 공: `3 + range × 0.07` / 그 외 공: 크기별 반지름 |
+| 장판 지속 시간 | 3초 |
+| 밀치기 힘 | `1 + power × 0.05` |
+| 한 번에 맞는 대상 수 | 폭발·장판 5, 그 외 1 |
+
+### 9-4. 기본 스킬 4개
+
+서버가 처음 시작할 때 이름으로 확인해서 없으면 넣어 준다 (`server/src/skills/defaultSkills.ts`).
+
+| 스킬 | 구성 | power / speed / range / cooldown | 결과 |
+|---|---|---|---|
+| 🔥 파이어볼 | 공 · 직선 · 피해 | 50 / 30 / 20 / 0 | 피해 30, 쿨타임 8초, 탄속 19, 거리 25 |
+| 💚 힐링 장판 | 장판 · 폭발 · 회복 | 40 / 0 / 30 / 30 | 회복 25(장판 틱마다), 쿨타임 6.2초, 반지름 3.8, 최대 5명 |
+| 🧊 얼음 공 | 공 · 직선 · 둔화 | 20 / 30 / 20 / 30 | 쿨타임 6.2초, 탄속 19, 거리 25, 2초 둔화 |
+| 💨 돌풍 | 공 · 폭발 · 밀치기 | 40 / 0 / 40 / 20 | 쿨타임 6.8초, 반지름 5.8, 밀치기 힘 3, 최대 5명 |
+
+### 9-5. 제한 규칙
+
+| 항목 | 값 | 위치 |
+|---|---|---|
+| 만든 사람(소유 키)당 스킬 수 | 최대 20개 | `server/src/routes/skills.ts: MAX_PER_OWNER` |
+| 플레이어당 동시에 살아 있는 시전 | 최대 5개 | `castRegistry.ts: MAX_ACTIVE_PER_PLAYER` |
+| 회복 상한 | 시전 1번당 총 60 | `castRegistry.ts: HEAL_CAP_PER_CAST` |
+| 장판 반복 적중 간격 | 500ms (`ZONE_TICK_MS`) | `castRegistry.ts` |
+| 명중 거리 허용 오차 | +5 유닛 (`RANGE_TOLERANCE`) | `castRegistry.ts` |
+| 보스 둔화·밀치기 | 같은 종류는 3초 면역 (연속으로 밀어도 두 번째는 무시), 둔화는 2초간 속도 절반 | `monsterStatus.ts` |
+| 기본 공격 데미지 | 서버가 10~40으로 제한 | `server/src/index.ts` |
+| 스킬 쿨타임 | 서버가 플레이어별·스킬별로 확인 | `castRegistry.ts` |
+| 스킬 정보 캐시 | 서버에서 10초 | `socketHandlers.ts` |
+
+- 공방 밖에서는 초안(draft) 시전이 거절된다 (`draft_not_allowed`).
+- 보스에게 회복 스킬은 효과가 없다. 보스를 스킬로 쓰러뜨리면 채팅에 `"{만든 사람}의 '{스킬 이름}'이 보스를 쓰러뜨렸다!"`가 뜬다.
+- 소유 확인은 로그인 없이 `X-Owner-Key` 헤더(브라우저가 만든 랜덤 키)로 한다. 서버에는 해시만 저장된다. 키를 잃으면 그 스킬은 수정할 수 없고 "복사해서 고치기"로 새로 만들어야 한다.
+
+### 9-6. 소켓 이벤트
+
+| 방향 | 이벤트 | 데이터 | 설명 |
+|---|---|---|---|
+| 클라 → 서버 | `USE_SKILL` | skillId (또는 공방의 draft), origin, direction | 스킬 시전 요청 |
+| 클라 → 서버 | `SKILL_HIT` | castId, targetId | 내 스킬이 대상에 맞았다는 보고. 서버가 거리·횟수·소유자 등을 다시 확인 |
+| 서버 → 클라 | `SKILL_CAST` | castId, casterId, skillId, draft, def(서버가 판정에 쓴 정의, 클라는 캐시보다 우선 사용), origin, direction, cooldownMs | 방 전체에 시전 알림 |
+| 서버 → 클라 | `SKILL_REJECTED` | reason, skillId | 거절 (`cooldown`, `too_many_active`, `dead`, `unknown_skill`, `invalid_draft`, `draft_not_allowed`, `bad_origin`(시전 위치가 서버가 아는 플레이어 위치에서 6 이상 멀 때), `server_error`) |
+| 서버 → 클라 | `STATUS_EFFECT` | targetId, kind(`slow`/`knockback`), durationMs, force, direction | 플레이어에게 둔화·밀치기 |
+| 서버 → 클라 | `DUMMY_STATE` | 허수아비 목록 | 공방 허수아비 상태 |
+| 서버 → 클라 | `DUMMY_HIT` | dummyId, kind, amount | 허수아비 명중 표시 |
+| 서버 → 클라 | `PLAYER_DAMAGED` / `MONSTER_DAMAGED` / `MONSTER_DEFEATED` / `CHAT_MESSAGE` | 기존과 동일 | 피해·회복(`shooterId: 'system_heal'`)·보스 처치 결과 |
+
+HTTP API: `GET/POST /api/skills`, `GET/PUT/DELETE /api/skills/:id` (쓰기는 소유자만), 어드민용 `PUT/DELETE /api/admin/skills/:id`.
+
+### 9-7. 숫자를 고치고 싶을 때
+
+1. `server/src/skills/rules.ts`를 고친다 (포인트 합계, 계산식, 금칙어 `BANNED_WORDS`). 회복 상한·동시 시전 수·장판 간격은 `castRegistry.ts`, 보스 면역·둔화 시간은 `monsterStatus.ts`, 기본 스킬은 `defaultSkills.ts`에 있다.
+2. **반드시** 서버 파일을 클라이언트로 복사한다.
+   ```
+   cp server/src/skills/rules.ts client/src/skills/rules.ts
+   ```
+   두 파일이 한 글자라도 다르면 `server`의 `rulesSync` 테스트가 실패한다.
+3. `cd server && npm test`로 확인한다. 기본 스킬은 이름으로 한 번만 넣기 때문에, 이미 DB에 있는 기본 스킬의 능력치는 `defaultSkills.ts`를 고쳐도 바뀌지 않는다. 이미 있는 기본 스킬의 능력치는 어드민 "스킬" 탭의 능력치 편집기(위력·속도·사거리·쿨타임 4칸, 합계 100 이하, 저장 버튼)로 고친다. 기본 스킬을 지우고 서버를 다시 시작하면 `defaultSkills.ts`의 값으로 다시 들어간다.
+
+### 9-8. 운영 메모
+
+- 서버 환경 변수에 `ADMIN_PASSWORD`를 설정해야 한다 (`docker-compose.yml`이 `.env`의 값을 서버로 넘긴다). 설정하지 않으면 어드민의 쓰기 요청(등록·수정·삭제)이 503으로 거절된다.
+- 어드민 화면에 들어가면 비밀번호를 물어보고, 틀리면 다시 묻는다. 입력한 비밀번호는 그 브라우저 탭이 열려 있는 동안만 기억한다(탭을 닫으면 사라진다).
+- `ADMIN_PASSWORD`는 길고 짐작하기 어려운 값으로 정한다. 시도 횟수 제한이 없어서 짧으면 뚫릴 수 있다.
+- 스킬 공방 맵을 숨기고 싶으면 지우지 말고 "스킬 공방 맵" 체크를 해제(비활성화)한다. 활성 공방 맵이 없으면 서버를 다시 시작할 때 새로 만들어진다.
+- 스킬 도서관에는 플레이어가 만든 스킬을 전체 500개까지만 저장한다(넘으면 `library_full`, 409). 목록 조회도 최대 500개다. 한 사람당 한도 20개는 별도로 적용된다.
+- 채팅 메시지는 서버가 200자까지만 전달하고 빈 메시지는 무시한다. 채팅은 HTML로 해석하지 않고 글자 그대로 보여준다.
+- 어드민의 "스킬" 탭에서 모든 스킬을 보고 지울 수 있고, 기본 스킬은 능력치 4개(합계 100 이하)를 직접 고칠 수도 있다. 기본이 아닌 스킬은 삭제만 가능하다. 이상한 이름의 스킬은 여기서 지운다. 기본 스킬을 지워도 서버를 다시 시작하면 `defaultSkills.ts`의 값으로 다시 생긴다.

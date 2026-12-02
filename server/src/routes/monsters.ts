@@ -5,6 +5,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { requireAdmin } from '../middleware/adminAuth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,7 +75,7 @@ router.get('/:id', async (req: Request, res: Response) => {
 });
 
 // 파일 업로드 API
-router.post('/upload', upload.single('file'), (req: Request, res: Response) => {
+router.post('/upload', requireAdmin, upload.single('file'), (req: Request, res: Response) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });
@@ -86,7 +87,7 @@ router.post('/upload', upload.single('file'), (req: Request, res: Response) => {
 });
 
 // 생성
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { name, glbFile, hp, speed, scale, moveSound, attackSound, isActive } = req.body;
 
@@ -111,7 +112,7 @@ router.post('/', async (req: Request, res: Response) => {
 });
 
 // 수정
-router.put('/:id', async (req: Request, res: Response) => {
+router.put('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
     const monster = await MonsterModel.update(id, req.body);
@@ -123,7 +124,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 });
 
 // 소프트 삭제
-router.delete('/:id', async (req: Request, res: Response) => {
+router.delete('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
     console.log(`[MonsterRoute] DELETE request for ID: ${id}`);

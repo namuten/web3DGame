@@ -133,6 +133,10 @@
           <span class="material-symbols-outlined mr-4 group-hover:scale-110 transition-transform">smart_toy</span>
           <span class="font-semibold">몬스터 관리</span>
         </button>
+        <button id="tab-skills" class="tab-btn w-[calc(100%-2rem)] mx-4 py-3 flex items-center justify-start px-6 rounded-full transition-all group hover:bg-[#bccdf9]/30 text-[#4d5e84]">
+          <span class="material-symbols-outlined mr-4 group-hover:scale-110 transition-transform">auto_fix_high</span>
+          <span class="font-semibold">스킬 관리</span>
+        </button>
       </nav>
       <div class="px-8 mt-auto pt-8 border-t border-primary/10">
         <div class="bg-surface-container-low p-4 rounded-xl">
@@ -262,6 +266,13 @@
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- Skills Section -->
+      <section id="skills-section" class="flex-1 flex flex-col gap-4 overflow-hidden" style="display:none;">
+        <div class="flex-1 overflow-y-auto no-scrollbar mt-2">
+          <div id="skill-list-container"></div>
         </div>
       </section>
 

@@ -15,6 +15,10 @@ export interface SkillContext {
   workshopRooms: Set<string>;
   registry: CastRegistry;
   playZoneOf(room: string): number;
+  /** 보스 처치 공통 처리 (라운드 승리 판정 포함). label은 채팅에 쓰는 막타 표시 */
+  onBossDefeated(room: string, label: string): void;
+  /** 이 방에서 지금 플레이어 피해(damage/slow/knockback)가 허용되는지 */
+  damageAllowed(room: string): boolean;
 }
 
 const SLOW_DURATION_MS = 2000;
@@ -211,6 +215,7 @@ export function registerSkillHandlers(io: Server, socket: Socket, ctx: SkillCont
             });
             return;
           }
+          if (!ctx.damageAllowed(room)) return;
           if (!(p.hp > 0)) return;
           if (def.effect === 'damage') {
             p.hp = Math.max(0, p.hp - amount);
@@ -232,14 +237,8 @@ export function registerSkillHandlers(io: Server, socket: Socket, ctx: SkillCont
           if (def.effect === 'damage') {
             m.hp -= amount;
             if (m.hp <= 0) {
-              m.hp = 0;
-              m.alive = false;
-              io.to(room).emit('MONSTER_DEFEATED', { id: m.id });
-              if (ctx.monsters[room] === m) delete ctx.monsters[room];
               const label = meta?.label ?? String(caster.name || '익명');
-              io.to(room).emit('CHAT_MESSAGE', {
-                sender: 'System', text: `${label}의 '${def.name}'이 보스를 쓰러뜨렸다!`,
-              });
+              ctx.onBossDefeated(room, `${label}의 '${def.name}'`);
             } else {
               io.to(room).emit('MONSTER_DAMAGED', { id: m.id, hp: m.hp, maxHp: m.maxHp, scale: 1.0 });
             }

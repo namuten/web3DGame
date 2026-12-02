@@ -11,7 +11,7 @@
 |---|---|
 | 장르 | 3인칭 멀티플레이어 TPS (Third-Person Shooter) |
 | 플레이어 수 | 제한 없음 (단일 Lobby 룸) |
-| 승리 조건 | 현재 없음 (자유 전투 데스매치). 보스는 기본 공격이나 스킬로 쓰러뜨린다 (스킬은 [9. 스킬 시스템](#9-스킬-시스템) 참고) |
+| 승리 조건 | **협동 보스 라운드.** 보스 처치 = 라운드 클리어 → 휴식 → 더 센 다음 라운드. 전멸 = 같은 라운드 재도전 ([4-6](#4-6-협동-보스-라운드) 참고). 보스는 기본 공격이나 스킬로 쓰러뜨린다 ([9. 스킬 시스템](#9-스킬-시스템)) |
 | 시점 | 3인칭 오비탈 카메라 |
 
 ---
@@ -107,9 +107,10 @@ hitObj.userData.playerId (상위 오브젝트까지 순회)
 |---|---|---|
 | 초기 HP | 100 | 서버/클라이언트 공통 |
 | 탄환 데미지 | 15 (서버가 10~40으로 제한) | `bullets.ts: TAKE_DAMAGE`, `server/src/index.ts` |
-| 사망 기준 | hp ≤ 0 | 서버 처리 |
-| 리스폰 HP | 100 (풀 회복) | `server/src/index.ts` |
-| 리스폰 위치 | 랜덤 (-10 ~ +10, y=1) | 서버 랜덤 생성 |
+| 쓰러짐 기준 | hp ≤ 0 (쓰러진 사람의 총알·스킬은 무효) | 서버 처리 |
+| 친구 구조 | 살아 있는 친구가 2.5칸 안 → 1초에 +10 / heal 스킬. HP가 0보다 커지면 제자리에서 일어남 | `server/src/index.ts` |
+| 자동 부활 | 전투 중 쓰러진 뒤 10초 → HP 100, 보스와 15칸 이상 떨어진 랜덤 위치 | `server/src/game/round.ts` |
+| 휴식 시작 | 방 전원 HP 100 (쓰러진 사람은 랜덤 위치에서 부활) | `server/src/index.ts: reviveAll` |
 
 **HP 색상 단계:**
 
@@ -138,6 +139,23 @@ hitObj.userData.playerId (상위 오브젝트까지 순회)
 | 속도 | 랜덤 (x,z: ±7.5, y: 0~15) |
 | 중력 | -30 유닛/초² |
 
+### 4-6. 협동 보스 라운드
+
+```
+[입장] ─5초─▶ [전투 N] ─보스 처치─▶ [승리 3초] ─▶ [휴식 10초] ─▶ 전투 N+1
+                 └─전원 쓰러짐─▶ [패배 3초] ─▶ [휴식 10초] ─▶ 전투 N 재도전
+```
+
+| 항목 | 값 | 파일 |
+|---|---|---|
+| 보스 HP | 기본 HP × (1 + 0.3 × (N−1)) × (1 + 0.5 × (인원−1)) | `round.ts: bossStatsFor` |
+| 보스 속도 | 기본 속도 × (1 + 0.1 × (N−1)), 최대 2배 | `round.ts: bossStatsFor` |
+| 재도전 보스 | HP 가득 찬 새 보스 | - |
+| 전멸 판정 | 전투 중 방 전원 hp ≤ 0 (혼자면 쓰러지는 즉시 패배) | `round.ts: isWipe` |
+| 피해 제한 | 전투가 아닐 때(대기/승리/패배/휴식)는 PvP·스킬 피해 무시, heal은 허용 | `round.ts: damageAllowed` |
+| 기록 | 방마다 이번 판 최고 클리어 라운드 (메모리, 방이 비면 초기화) | - |
+| 연습장 | 라운드 없음 (허수아비만) | - |
+
 ---
 
 ## 5. 네트워크 프로토콜
@@ -163,7 +181,9 @@ hitObj.userData.playerId (상위 오브젝트까지 순회)
 | `STATE_UPDATE` | id, position, quaternion, upperYaw | 위치 동기화 |
 | `SHOOT` | id, origin, direction | 원격 발사 중계 |
 | `PLAYER_DAMAGED` | targetId, hp, shooterId, direction | 데미지 결과 |
-| `PLAYER_RESPAWN` | id, hp, position | 리스폰 |
+| `PLAYER_RESPAWN` | id, hp, position | 자동 부활 / 휴식 시작 부활 |
+| `PLAYER_DOWNED` | id, respawnAt, serverNow | 전투 중 쓰러짐 (자동 부활 예정 시각) |
+| `ROUND_STATE` | phase, round, best, phaseEndsAt, serverNow | 라운드 상태 변화 + 입장 직후 |
 | `PLAYER_NAME` | id, name | 이름 동기화 |
 | `SKILL_CAST` 등 | 9절 참고 | 스킬 관련 이벤트 |
 
@@ -200,6 +220,7 @@ hitObj.userData.playerId (상위 오브젝트까지 순회)
 - [ ] **데스매치**: 제한 시간 내 킬 수 최다 플레이어 승리
 - [ ] **팀 데스매치**: 2팀으로 나눠 팀킬 수 경쟁
 - [ ] **생존 모드**: 마지막 생존자가 승리
+- [x] **협동 보스 라운드**: 보스 처치로 라운드 클리어, 전멸 시 재도전 (4-6절)
 
 ### 스코어보드
 - [ ] 킬/데스 카운트 집계

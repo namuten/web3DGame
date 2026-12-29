@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getSurface, toVec3, toThree } from './surfaceState';
 import { scene } from '../engine/scene';
 
 interface FloatingText {
@@ -14,7 +15,7 @@ const floatingTexts: FloatingText[] = [];
  * 데미지 숫자를 생성하고 캐릭터 위에 띄웁니다.
  * offsetY 인자를 통해 충격 지점으로부터 얼마나 위로 띄울지 결정할 수 있습니다.
  */
-export const showDamageText = (pos: THREE.Vector3, amount: number | string, color: string = '#ffff00', offsetY: number = 3.5) => {
+export const showDamageText = (pos: THREE.Vector3, amount: number | string, color: string = '#ffff00', offsetY: number = 3.5, size: number = 1) => {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -36,8 +37,8 @@ export const showDamageText = (pos: THREE.Vector3, amount: number | string, colo
   
   // 외곽선과 텍스트 그리기
   const label = String(amount);
-  ctx.strokeText(label, 256, 128);
-  ctx.fillText(label, 256, 128);
+  ctx.strokeText(label, 256, 128, 490); // 긴 문구는 그림 폭에 맞춰 눌러 그린다
+  ctx.fillText(label, 256, 128, 490);
   
   const texture = new THREE.CanvasTexture(canvas);
   texture.needsUpdate = true; // 텍스트 갱신 명시
@@ -52,20 +53,21 @@ export const showDamageText = (pos: THREE.Vector3, amount: number | string, colo
   sprite.renderOrder = 999; // 다른 오브젝트보다 항상 위에 렌더링
   
   // 캐릭터 머리 위 더 높은 위치에 배치 (가시성 확보)
-  sprite.position.copy(pos).add(new THREE.Vector3(0, offsetY, 0));
+  const basis = getSurface().tangentBasis(toVec3(pos));
+  const up = toThree(basis.up);
+  sprite.position.copy(pos).addScaledVector(up, offsetY);
   
-  const baseScale = 3.0; // 스케일 더욱 증대
+  const baseScale = 3.0 * size; // 스케일 더욱 증대
   sprite.scale.set(baseScale, baseScale * 0.5, 1);
   
   scene.add(sprite);
   
   floatingTexts.push({
     sprite,
-    velocity: new THREE.Vector3(
-      (Math.random() - 0.5) * 2, 
-      5.0 + Math.random() * 2, 
-      (Math.random() - 0.5) * 2
-    ),
+    // 위쪽 방향으로 솟고, 접평면 두 축으로 살짝 흩어진다
+    velocity: up.clone().multiplyScalar(5.0 + Math.random() * 2)
+      .addScaledVector(toThree(basis.right), (Math.random() - 0.5) * 2)
+      .addScaledVector(toThree(basis.forward), (Math.random() - 0.5) * 2),
     life: 1.0, 
     initialScale: baseScale
   });
@@ -90,7 +92,7 @@ export const updateFloatingTexts = (dt: number) => {
     // 위치 이동 (속도 가산)
     ft.sprite.position.add(ft.velocity.clone().multiplyScalar(dt));
     // 중력 적용
-    ft.velocity.y -= 10.0 * dt;
+    ft.velocity.addScaledVector(toThree(getSurface().up(toVec3(ft.sprite.position))), -10.0 * dt);
     
     // 팝업 애니메이션 효과 (초기에 커졌다가 작아짐)
     const progress = ft.life / 0.8; // 1.0 -> 0.0

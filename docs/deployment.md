@@ -19,7 +19,7 @@ certbot (certbot/certbot)
 - **도메인:** namuten.duckdns.org (DuckDNS)
 - **서버:** Ubuntu, Docker + docker-compose
 - **인증서:** Let's Encrypt (호스트 `/etc/letsencrypt` 저장)
-- **DB:** 외부 MySQL (220.85.41.214:3306)
+- **DB:** 외부 MySQL (220.85.41.216:3306, Docker 컨테이너 web3d-mysql)
 
 ---
 

@@ -16,6 +16,9 @@ export interface GameMap {
   bgmFile?: string | null | undefined;
   monsterId?: number | null | undefined;
   isWorkshop: boolean;
+  shape: 'flat' | 'planet';
+  planetRadius: number | null;
+  layout: unknown | null;
   createdAt?: Date;
 }
 
@@ -38,6 +41,9 @@ export const ensureTable = async () => {
       bgm_file       VARCHAR(100) DEFAULT NULL,
       monster_id     INT          DEFAULT NULL,
       is_workshop    BOOLEAN      DEFAULT FALSE,
+      shape          VARCHAR(10)  NOT NULL DEFAULT 'flat',
+      planet_radius  INT          DEFAULT NULL,
+      layout         JSON         DEFAULT NULL,
       created_at     TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
     ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
   `);
@@ -63,6 +69,23 @@ export const ensureTable = async () => {
   } catch (err) {
     console.warn('⚠️ maps 테이블 is_workshop 컬럼 확인 중 오류:', err);
   }
+  // 행성 맵용 컬럼 추가 (Migration)
+  const shapeColumns: [string, string][] = [
+    ['shape', "VARCHAR(10) NOT NULL DEFAULT 'flat'"],
+    ['planet_radius', 'INT DEFAULT NULL'],
+    ['layout', 'JSON DEFAULT NULL'],
+  ];
+  for (const [col, def] of shapeColumns) {
+    try {
+      const [cols]: any = await pool.execute(`SHOW COLUMNS FROM maps LIKE '${col}'`);
+      if (cols.length === 0) {
+        await pool.execute(`ALTER TABLE maps ADD COLUMN ${col} ${def}`);
+        console.log(`✅ maps 테이블에 ${col} 컬럼 추가 완료`);
+      }
+    } catch (err) {
+      console.warn(`⚠️ maps 테이블 ${col} 컬럼 확인 중 오류:`, err);
+    }
+  }
 };
 
 
@@ -83,6 +106,9 @@ const rowToMap = (row: any): GameMap => ({
   bgmFile: row.bgm_file ?? undefined,
   monsterId: row.monster_id ?? undefined,
   isWorkshop: Boolean(row.is_workshop),
+  shape: row.shape === 'planet' ? 'planet' : 'flat',
+  planetRadius: row.planet_radius ?? null,
+  layout: typeof row.layout === 'string' ? JSON.parse(row.layout) : (row.layout ?? null),
   createdAt: row.created_at,
 });
 
@@ -120,13 +146,16 @@ export const create = async (
 ): Promise<GameMap> => {
   const [result] = await pool.execute(
     `INSERT INTO maps (name, theme, floor_size, play_zone, obstacle_count,
-      obstacle_colors, fog_density, bg_color, seed, is_active, bgm_file, monster_id, is_workshop)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      obstacle_colors, fog_density, bg_color, seed, is_active, bgm_file, monster_id, is_workshop,
+      shape, planet_radius, layout)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 
     [
       data.name, data.theme, data.floorSize, data.playZone, data.obstacleCount,
       JSON.stringify(data.obstacleColors), data.fogDensity, data.bgColor,
-      data.seed, data.isActive, data.bgmFile ?? null, data.monsterId ?? null, data.isWorkshop
+      data.seed, data.isActive, data.bgmFile ?? null, data.monsterId ?? null, data.isWorkshop,
+      data.shape ?? 'flat', data.planetRadius ?? null,
+      data.layout == null ? null : JSON.stringify(data.layout),
     ]
 
   );
@@ -144,13 +173,14 @@ export const update = async (
     obstacleColors: 'obstacle_colors', fogDensity: 'fog_density',
     bgColor: 'bg_color', seed: 'seed', isActive: 'is_active',
     bgmFile: 'bgm_file', monsterId: 'monster_id', isWorkshop: 'is_workshop',
+    shape: 'shape', planetRadius: 'planet_radius', layout: 'layout',
   };
 
   const fields = (Object.keys(data) as (keyof typeof data)[]).filter(f => colMap[f]);
   if (!fields.length) return findById(id);
   const set = fields.map(f => `${colMap[f]} = ?`).join(', ');
   const values = fields.map(f =>
-    f === 'obstacleColors'
+    f === 'obstacleColors' || (f === 'layout' && data.layout != null)
       ? JSON.stringify((data as any)[f])
       : (data as any)[f]
   );
@@ -189,6 +219,9 @@ export const seedWorkshop = async (): Promise<void> => {
     bgmFile: null,
     monsterId: null,
     isWorkshop: true,
+    shape: 'flat',
+    planetRadius: null,
+    layout: null,
   });
   console.log('✅ 스킬 공방 연습장 맵 생성 완료');
 };

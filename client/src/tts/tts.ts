@@ -46,6 +46,7 @@ class TTSManager {
   }
 
   speak(text: string, options: TTSOptions = {}, senderId?: string): void {
+    if (!window.speechSynthesis) return; // Web Speech API가 없는 브라우저
     if (!text.trim()) return;
 
     // 쿨다운 체크 (1.5초 미만 연속 발화 방지)

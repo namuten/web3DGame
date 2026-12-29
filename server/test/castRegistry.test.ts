@@ -102,3 +102,12 @@ test('dropCasts invalidates pending casts but keeps cooldowns', () => {
   expect(r.registerHit(id, 'p1', 'p2', o, 10)).toEqual({ ok: false, reason: 'unknown_cast' });
   expect(r.tryCast('p1', 's1', fireball, o, 20)).toEqual({ ok: false, reason: 'cooldown' });
 });
+test('distance 인자를 주면 그것으로 사거리를 판정한다', () => {
+  const far = { x: 0, y: 100, z: 0 };
+  const r1 = new CastRegistry();
+  expect(r1.registerHit(cast(r1, fireball), 'p1', 'm1', far, 100))
+    .toEqual({ ok: false, reason: 'out_of_range' });
+  const r2 = new CastRegistry();
+  const flat = (a: typeof o, b: typeof o) => Math.hypot(a.x - b.x, a.z - b.z);
+  expect(r2.registerHit(cast(r2, fireball), 'p1', 'm1', far, 100, flat).ok).toBe(true);
+});

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { scene } from '../engine/scene';
-import { playerMesh, cameraPhi, cameraTheta, PHI_MAX, getLocalBodyColor } from './player';
+import { playerMesh, cameraPhi, PHI_MAX, getLocalBodyColor, getCameraFrame } from './player';
+import { getSurface, toVec3, toThree } from './surfaceState';
 import { otherPlayers } from '../network/players';
 import { monsterManager } from './monster';
+import { residentMeshes } from './residents';
 import { showDamageText } from './floatingText';
 import { soundManager } from '../audio/soundManager';
 
@@ -25,6 +27,7 @@ const remotePlayerColors: Record<string, number> = {};
 export const setRemotePlayerColor = (id: string, color: number) => {
   remotePlayerColors[id] = color;
 };
+export const getRemotePlayerColor = (id: string): number | undefined => remotePlayerColors[id];
 
 const bullets: Bullet[] = [];
 
@@ -92,14 +95,14 @@ export const fireBullet = (strength: number = 0.5) => {
   const lobBoost = 1.732;
   const verticalAngle = (cameraPhi / PHI_MAX) - 1.0 + lobBoost;
 
-  const fwdX = -Math.sin(cameraTheta);
-  const fwdZ = -Math.cos(cameraTheta);
-  const dir = new THREE.Vector3(fwdX, verticalAngle, fwdZ).normalize();
+  // 방향은 slerp 지연된 quaternion이 아니라 cameraTheta로 만든 정면을 직접 쓴다
+  const { forward, up } = getCameraFrame();
+  const dir = forward.clone().addScaledVector(up, verticalAngle).normalize();
 
   // 발사 원점 (캐릭터 머리 위 꽃봉오리 위치)
-  const origin = playerMesh.position.clone().add(
-    new THREE.Vector3(fwdX * 0.5, 2.8, fwdZ * 0.5)
-  );
+  const origin = playerMesh.position.clone()
+    .addScaledVector(forward, 0.5)
+    .addScaledVector(up, 2.8);
 
   // 힘(strength)에 비례하여 속도 조절 (최소 8 ~ 최대 35)
   const finalSpeed = 8 + strength * 27;
@@ -147,8 +150,9 @@ export const updateBullets = (deltaTime: number) => {
 
     const startPos = b.mesh.position.clone();
     
-    // 중력 가속도 적용 (속도의 y축 성분 감소)
-    b.velocity.y += BULLET_GRAVITY * deltaTime;
+    // 중력 가속도 적용 (위쪽 방향의 반대로)
+    const upDir = toThree(getSurface().up(toVec3(startPos)));
+    b.velocity.addScaledVector(upDir, BULLET_GRAVITY * deltaTime);
     
     const moveStep = b.velocity.clone().multiplyScalar(deltaTime);
     const endPos = startPos.clone().add(moveStep);
@@ -159,6 +163,7 @@ export const updateBullets = (deltaTime: number) => {
     if (monsterManager.monsterMesh) {
       targets.push(monsterManager.monsterMesh);
     }
+    targets.push(...residentMeshes());
 
     // 레이캐스팅 전 월드 행렬 강제 업데이트 (위치 오차 방지)
     targets.forEach(t => t.updateMatrixWorld());
@@ -178,8 +183,16 @@ export const updateBullets = (deltaTime: number) => {
         let current: THREE.Object3D | null = hitObj;
         let targetId: string | null = null;
         while (current) {
+          if (current.userData && current.userData.buildingId) {
+            targetId = 'building_' + current.userData.buildingId;
+            break;
+          }
           if (current.userData && current.userData.playerId) {
             targetId = current.userData.playerId;
+            break;
+          }
+          if (current.userData && current.userData.residentId) {
+            targetId = current.userData.residentId;
             break;
           }
           if (current.userData && current.userData.isMonster) {
@@ -202,7 +215,7 @@ export const updateBullets = (deltaTime: number) => {
             offsetY = 1.0 + (monsterManager as any).currentScale * 6.0;
           }
           
-          showDamageText(intersects[0].point, damageValue, '#ff3300', offsetY);
+          if (!targetId.startsWith('building_')) showDamageText(intersects[0].point, damageValue, '#ff3300', offsetY); // 건물은 숫자 대신 내구도 막대
         }
       }
       hitOccurred = true;

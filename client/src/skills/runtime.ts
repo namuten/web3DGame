@@ -9,7 +9,10 @@ import type { SkillCastEvent } from '../network/socket';
 import { otherPlayers } from '../network/players';
 import { playerMesh, isLocalAlive, getSkillAim } from '../game/player';
 import { monsterManager } from '../game/monster';
-import { worldCollidables, currentMapConfig, getGroundHeight } from '../game/world';
+import { worldCollidables, currentMapConfig } from '../game/world';
+import { getSurface, toVec3, toThree } from '../game/surfaceState';
+import { residentPositions } from '../game/residents';
+import { standingBuildingsWithin } from '../game/buildingFx';
 import { getDummyMeshes } from '../game/dummies';
 
 // ─── 상수 ──────────────────────────────────────────────────────
@@ -75,6 +78,9 @@ const collectTargets = (excludeId: string, includeSelf: boolean): Target[] => {
     const bossId = (boss.userData && boss.userData.monsterId) || 'boss_slime';
     list.push({ id: bossId, pos: boss.position, radius: BOSS_HIT_RADIUS, isPlayer: false });
   }
+  for (const res of residentPositions()) {
+    list.push({ id: res.id, pos: res.pos, radius: PLAYER_HIT_RADIUS, isPlayer: false });
+  }
   for (const d of getDummyMeshes()) {
     list.push({ id: d.userData.dummyId, pos: d.position, radius: PLAYER_HIT_RADIUS, isPlayer: false });
   }
@@ -92,7 +98,8 @@ const hitTargets = (c: ActiveCast): Target[] => {
   });
 };
 
-const horizDist = (a: THREE.Vector3, b: THREE.Vector3): number => Math.hypot(a.x - b.x, a.z - b.z);
+// 표면 거리 (평면에서는 XZ 거리)
+const horizDist = (a: THREE.Vector3, b: THREE.Vector3): number => getSurface().distance(toVec3(a), toVec3(b));
 
 // ─── 명중 보고 ────────────────────────────────────────────────
 const reportHit = (c: ActiveCast, targetId: string): void => {
@@ -121,8 +128,10 @@ const createCast = (
 ): ActiveCast => {
   const stats = deriveStats(def);
   const kind = castKindOf(def);
-  const dir = direction.clone().setY(0);
-  if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+  const surface = getSurface();
+  // 접평면에 투영한 방향. 길이가 0이면 접평면의 기본 앞쪽
+  const dir = toThree(surface.project(toVec3(origin), toVec3(direction)));
+  if (dir.lengthSq() < 1e-6) toThree(surface.tangentBasis(toVec3(origin)).forward, dir);
   dir.normalize();
 
   let mesh: THREE.Object3D;
@@ -135,8 +144,11 @@ const createCast = (
     // 발 위치 = aim origin에서 앞쪽 오프셋을 되돌린 지점
     const feet = origin.clone().addScaledVector(dir, -AIM_FORWARD);
     if (def.motion === 'straight') feet.addScaledVector(dir, Math.min(stats.maxDistance, ZONE_MAX_PLACE_DIST));
-    pos.set(feet.x, getGroundHeight(feet.x, feet.z) + 0.05, feet.z);
+    // 행성은 땅 삼각형 보간 때문에 장판이 경사에 묻히기 쉬워 조금 더 띄운다
+    toThree(surface.snapToGround(toVec3(feet), surface.kind === 'planet' ? 0.15 : 0.05), pos);
     mesh = createZoneMesh(def.color, stats.areaRadius);
+    // 장판을 땅의 위쪽 방향에 맞춰 눕힌다 (평면에서는 회전 없음)
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toThree(surface.up(toVec3(pos))));
   }
   mesh.position.copy(pos);
 
@@ -264,14 +276,14 @@ export const setKnownHp = (id: string, hp: number): void => {
   if (typeof hp === 'number') knownHp.set(id, hp);
 };
 
-export const showPlayerHpChange = (targetId: string, hp: number, shooterId: string): void => {
+export const showPlayerHpChange = (targetId: string, hp: number, shooterId: string, targetObj?: THREE.Object3D): void => {
   const prev = knownHp.get(targetId) ?? 100;
   knownHp.set(targetId, hp);
   const delta = Math.round(hp - prev);
   if (delta === 0) return;
   // 내 기본 공격은 bullets.ts가 이미 숫자를 띄운다 — 스킬로 맞힌 직후일 때만 표시
   if (delta < 0 && shooterId === socket.id && Date.now() - (lastSkillHitAt.get(targetId) ?? 0) > 1500) return;
-  const obj = targetId === socket.id ? playerMesh : otherPlayers[targetId];
+  const obj = targetObj ?? (targetId === socket.id ? playerMesh : otherPlayers[targetId]);
   if (!obj) return;
   showSkillNumber(obj.position, delta > 0 ? 'heal' : 'damage', Math.abs(delta));
 };
@@ -290,44 +302,59 @@ const nearestHomingTarget = (c: ActiveCast): THREE.Vector3 | null => {
 const steerHoming = (c: ActiveCast, dt: number): void => {
   const target = nearestHomingTarget(c);
   if (!target) return;
-  const want = new THREE.Vector3(target.x - c.pos.x, 0, target.z - c.pos.z);
+  const surface = getSurface();
+  const up = toThree(surface.up(toVec3(c.pos)));
+  const want = toThree(surface.project(toVec3(c.pos), { x: target.x - c.pos.x, y: target.y - c.pos.y, z: target.z - c.pos.z }));
   if (want.lengthSq() < 1e-6) return;
   want.normalize();
   const angle = c.dir.angleTo(want);
   if (angle < 1e-4) return;
   const maxTurn = HOMING_TURN_RATE * dt;
-  const sign = Math.sign(c.dir.x * want.z - c.dir.z * want.x); // y축 기준 회전 방향
-  const turn = Math.min(angle, maxTurn) * (sign >= 0 ? -1 : 1);
-  c.dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), turn).setY(0).normalize();
+  const side = new THREE.Vector3().crossVectors(c.dir, want).dot(up); // up축 기준 회전 방향
+  const turn = Math.min(angle, maxTurn) * (side <= 0 ? -1 : 1);
+  c.dir.applyAxisAngle(up, turn);
+  toThree(surface.project(toVec3(c.pos), toVec3(c.dir)), c.dir).normalize();
 };
 
-const hitsWall = (c: ActiveCast, step: number): boolean => {
+// 공이 부딪힌 벽 메시 (없으면 null). 건물이면 userData.buildingId가 있다.
+const hitsWall = (c: ActiveCast, step: number): THREE.Object3D | null => {
   const walls = worldCollidables.filter(o => !o.userData.isFloor);
-  if (walls.length === 0) return false;
+  if (walls.length === 0) return null;
   raycaster.set(c.pos, c.dir);
   raycaster.far = step + c.stats.areaRadius;
-  return raycaster.intersectObjects(walls, true).length > 0;
+  const hits = raycaster.intersectObjects(walls, true);
+  return hits.length > 0 ? hits[0].object : null;
 };
 
 // 공: 발 기준 높이 띠 안에서 수평 거리로 판정
 // 이번 프레임 이동 구간(from→to)과 대상 사이의 수평 최단 거리로 판정 (프레임이 느려도 관통하지 않게).
 // 공은 수평으로만 날고 지형 높이가 제각각이라 높이는 보지 않는다.
 const ballHitsTarget = (c: ActiveCast, from: THREE.Vector3, t: Target): boolean => {
-  const dx = c.pos.x - from.x;
-  const dz = c.pos.z - from.z;
-  const len2 = dx * dx + dz * dz;
-  let k = len2 > 0 ? ((t.pos.x - from.x) * dx + (t.pos.z - from.z) * dz) / len2 : 0;
-  k = Math.max(0, Math.min(1, k));
-  const d = Math.hypot(from.x + dx * k - t.pos.x, from.z + dz * k - t.pos.z);
+  // 접평면에 투영한 이동 구간 위에서 대상과 가장 가까운 점을 찾는다
+  const surface = getSurface();
+  const f = toVec3(from);
+  const seg = toThree(surface.project(f, toVec3(c.pos.clone().sub(from))));
+  const rel = toThree(surface.project(f, toVec3(t.pos.clone().sub(from))));
+  const len2 = seg.lengthSq();
+  const k = len2 > 0 ? Math.max(0, Math.min(1, rel.dot(seg) / len2)) : 0;
+  const closest = from.clone().addScaledVector(seg, k);
+  const d = surface.distance(toVec3(closest), toVec3(t.pos));
   return d <= c.stats.areaRadius + t.radius;
 };
 
 const updateBall = (c: ActiveCast, dt: number): boolean => {
   if (c.def.motion === 'homing') steerHoming(c, dt);
   const step = c.stats.projectileSpeed * dt;
-  if (hitsWall(c, step)) return false;
+  const wall = hitsWall(c, step);
+  if (wall) {
+    // 피해 스킬이 건물에 맞으면 건물에 피해를 준다 (회복·감속·넉백은 영향 없음)
+    if (c.isLocal && c.def.effect === 'damage' && wall.userData.buildingId) reportHit(c, 'building_' + wall.userData.buildingId);
+    return false;
+  }
   const from = c.pos.clone();
-  c.pos.addScaledVector(c.dir, step);
+  const moved = getSurface().moveAlong(toVec3(c.pos), toVec3(c.dir), step);
+  toThree(moved.pos, c.pos);
+  toThree(moved.dir, c.dir);
   c.traveled += step;
   c.mesh.position.copy(c.pos);
   if (c.isLocal) {
@@ -354,6 +381,15 @@ const updateBurst = (c: ActiveCast): boolean => {
         reportHit(c, t.id);
       }
     }
+    // 피해 스킬이 건물 바닥 사각형에 닿으면 건물마다 한 번 (maxTargets 규칙은 hitOnce를 같이 쓴다)
+    if (c.def.effect === 'damage') {
+      for (const id of standingBuildingsWithin(c.pos, radius)) {
+        const tid = 'building_' + id;
+        if (!canHitNew(c, tid)) continue;
+        c.hitOnce.add(tid);
+        reportHit(c, tid);
+      }
+    }
   }
   return c.age < BURST_GROW_SEC + BURST_FADE_SEC;
 };
@@ -370,6 +406,17 @@ const updateZone = (c: ActiveCast): boolean => {
       if (last !== undefined && now - last < ZONE_TICK_MS) continue;
       c.zoneLastHit.set(t.id, now);
       reportHit(c, t.id);
+    }
+    // 피해 장판이 건물 바닥 사각형에 닿으면 같은 틱 주기로 건물에도 (maxTargets 규칙 공유)
+    if (c.def.effect === 'damage') {
+      for (const id of standingBuildingsWithin(c.pos, c.stats.areaRadius)) {
+        const tid = 'building_' + id;
+        if (!canHitNew(c, tid)) continue;
+        const last = c.zoneLastHit.get(tid);
+        if (last !== undefined && now - last < ZONE_TICK_MS) continue;
+        c.zoneLastHit.set(tid, now);
+        reportHit(c, tid);
+      }
     }
   }
   return c.age < durSec;

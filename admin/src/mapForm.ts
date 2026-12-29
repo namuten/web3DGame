@@ -1,11 +1,13 @@
 import { MapData, createMap, updateMap } from './mapApi';
 import { Preview3D } from './preview3d';
+import { renderPlanetPreview } from './planetPreview';
 import { stopBGM } from './mapList';
 import { MonsterData, fetchMonsters } from './monsterApi';
 
 
 
 let preview: Preview3D | null = null;
+let planetPreview: { dispose(): void } | null = null;
 
 const BGM_OPTIONS = [
   { value: '',              label: '(None)' },
@@ -29,6 +31,9 @@ const defaultMap = (): Omit<MapData, 'id'> => ({
   isActive: true,
   bgmFile: '',
   isWorkshop: false,
+  shape: 'flat',
+  planetRadius: null,
+  layout: null,
 });
 
 const randomSeed = () => Math.floor(Math.random() * 2147483647);
@@ -46,6 +51,15 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
   }
 
   const data: Omit<MapData, 'id'> = map ? { ...map } : defaultMap();
+  if (data.shape !== 'planet') data.shape = 'flat';
+  const layoutInfo = (() => {
+    const l = data.layout as { buildings?: unknown[]; residents?: { count?: number } } | null | undefined;
+    if (!l || typeof l !== 'object') return '레이아웃 없음 (Claude가 만들어 넣습니다)';
+    const b = Array.isArray(l.buildings) ? l.buildings.length : 0;
+    const r = Number(l.residents?.count) || 0;
+    const rd = Array.isArray((l as { roads?: unknown[] }).roads) ? (l as { roads: unknown[] }).roads.length : 0;
+    return `레이아웃 있음 · 건물 ${b}개 · 길 ${rd}개 · 주민 ${r}명`;
+  })();
 
   let colors: string[] = [...data.obstacleColors];
 
@@ -90,6 +104,7 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
           <div class="absolute -top-10 -right-10 w-40 h-40 bg-secondary-container/20 rounded-full blur-3xl opacity-60"></div>
           <div class="relative w-full aspect-square rounded-2xl bg-surface-container-low overflow-hidden shadow-inner border border-white/40">
             <canvas id="map-preview-canvas" class="w-full h-full outline-none" tabindex="0"></canvas>
+            <div id="planet-preview-host" class="absolute inset-0 hidden"></div>
             <div class="absolute bottom-4 left-4 right-4 glass-panel rounded-xl p-3 flex justify-between items-center text-[10px] font-bold text-secondary uppercase tracking-widest pointer-events-none">
               <span>3D 미리보기</span>
               <span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-secondary animate-ping"></span> Live</span>
@@ -99,6 +114,21 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
 
         <!-- Form Fields Column -->
         <div class="flex flex-col gap-6 overflow-y-auto no-scrollbar max-h-[70vh]">
+          <div class="space-y-2">
+            <label class="text-[10px] font-bold text-tertiary uppercase tracking-widest pl-1">맵 모양</label>
+            <select id="m-shape" class="w-full bg-surface-container-high border-none rounded-xl py-3 px-4 focus:ring-2 focus:ring-primary text-sm font-semibold transition-all cursor-pointer">
+              <option value="flat" ${data.shape === 'flat' ? 'selected' : ''}>평면</option>
+              <option value="planet" ${data.shape === 'planet' ? 'selected' : ''}>행성</option>
+            </select>
+          </div>
+          <div id="planet-fields" class="p-4 bg-surface-container rounded-xl border border-white/40 space-y-3 shadow-inner">
+            <div class="space-y-2">
+              <label class="text-[10px] font-bold text-tertiary uppercase tracking-widest pl-1">행성 반지름 (최소 300)</label>
+              <input id="m-radius" type="number" min="300" step="10" value="${data.planetRadius ?? 400}"
+                class="w-full bg-surface-container-high border-none rounded-xl py-3 px-4 focus:ring-2 focus:ring-primary text-sm font-semibold shadow-sm" />
+            </div>
+            <p id="layout-info" class="text-[11px] font-bold text-tertiary pl-1">${layoutInfo}</p>
+          </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div class="space-y-2">
               <label class="text-[10px] font-bold text-tertiary uppercase tracking-widest pl-1">맵 이름</label>
@@ -117,7 +147,7 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
           </div>
 
           <div class="p-4 bg-surface-container rounded-xl border border-white/40 space-y-4 shadow-inner">
-            <div class="space-y-2">
+            <div id="flat-obs" class="space-y-2">
               <div class="flex justify-between items-center">
                 <label class="text-[10px] font-bold text-tertiary uppercase tracking-widest pl-1">장애물 농도</label>
                 <span id="obs-val" class="text-xs font-black text-primary">${data.obstacleCount}</span>
@@ -136,7 +166,7 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
             </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-4">
+          <div id="flat-size" class="grid grid-cols-2 gap-4">
              <div class="space-y-2">
               <label class="text-[10px] font-bold text-tertiary uppercase tracking-widest pl-1">맵 전체 크기</label>
               <input id="m-floor" type="number" min="100" max="2000" value="${data.floorSize}" 
@@ -167,7 +197,7 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
           </div>
 
           <div class="grid grid-cols-2 gap-4">
-            <div class="space-y-2">
+            <div id="flat-seed" class="space-y-2">
               <label class="text-[10px] font-bold text-tertiary uppercase tracking-widest pl-1">고유 시드값</label>
               <div class="flex gap-2">
                 <input id="m-seed" type="number" min="0" max="2147483647" value="${data.seed}" 
@@ -264,6 +294,31 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
 
   renderColorList();
 
+  const shapeSel = document.getElementById('m-shape') as HTMLSelectElement;
+  const refreshPlanetPreview = () => {
+    const host = document.getElementById('planet-preview-host')!;
+    const canvas = document.getElementById('map-preview-canvas')!;
+    if (planetPreview) { planetPreview.dispose(); planetPreview = null; }
+    const planet = shapeSel.value === 'planet';
+    host.classList.toggle('hidden', !planet);
+    canvas.classList.toggle('hidden', planet);
+    if (!planet) return;
+    const radius = Number((document.getElementById('m-radius') as HTMLInputElement).value);
+    if (!(radius >= 300)) { host.innerHTML = '<p class="p-4 text-xs text-error font-semibold">행성 반지름은 300 이상이어야 합니다</p>'; return; }
+    if (!data.layout) { host.innerHTML = '<p class="p-4 text-xs text-tertiary font-semibold">레이아웃이 없어 미리볼 수 없습니다</p>'; return; }
+    planetPreview = renderPlanetPreview(host, radius, data.layout);
+  };
+  document.getElementById('m-radius')!.addEventListener('change', refreshPlanetPreview);
+  const applyShape = () => {
+    const planet = shapeSel.value === 'planet';
+    document.getElementById('planet-fields')!.classList.toggle('hidden', !planet);
+    refreshPlanetPreview();
+    ['flat-obs', 'flat-size', 'flat-seed'].forEach(id =>
+      document.getElementById(id)!.classList.toggle('hidden', planet));
+  };
+  shapeSel.addEventListener('change', applyShape);
+  applyShape();
+
   document.getElementById('m-obs')!.addEventListener('input', (e) => {
     document.getElementById('obs-val')!.textContent = (e.target as HTMLInputElement).value;
     updatePreview();
@@ -285,7 +340,7 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
   floorInput.addEventListener('change', () => {
     const maxPZ = Math.max(10, Math.floor(Number(floorInput.value) / 2) - 10);
     pzInput.max = String(maxPZ);
-    if (Number(pzInput.value) > maxPZ) pzInput.value = String(maxPZ);
+    if (Number(pzInput.value) > maxPZ) { pzInput.value = String(maxPZ); dirty.add('m-pz'); }
     document.getElementById('pz-val')!.textContent = pzInput.value;
     updatePreview();
   });
@@ -298,6 +353,18 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
     document.getElementById(id)!.addEventListener('input', updatePreview);
   });
 
+  // 사용자가 건드린 입력만 폼 값을 쓴다. 안 건드린 값은 원래 값을 그대로 보낸다
+  // (숨겨진 평면 전용 입력의 min 보정, 색상 대소문자 변환으로 값이 바뀌는 것을 막는다)
+  const dirty = new Set<string>();
+  ['m-obs', 'm-floor', 'm-pz', 'm-fog', 'm-bg', 'm-seed'].forEach(id => {
+    const el = document.getElementById(id)!;
+    el.addEventListener('input', () => dirty.add(id));
+    el.addEventListener('change', () => dirty.add(id));
+  });
+  document.getElementById('rand-seed-btn')!.addEventListener('click', () => dirty.add('m-seed'));
+  const pick = (id: string, original: number): number =>
+    dirty.has(id) ? Number((document.getElementById(id) as HTMLInputElement).value) : original;
+
   document.getElementById('m-cancel-btn')!.addEventListener('click', () => {
     stopBGM();
     container.innerHTML = `
@@ -307,6 +374,7 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
       </div>
     `;
     if (preview) { preview.destroy(); preview = null; }
+    if (planetPreview) { planetPreview.dispose(); planetPreview = null; }
   });
 
   document.getElementById('m-save-btn')!.addEventListener('click', async () => {
@@ -314,20 +382,24 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
     if (!name) { alert('Enter map name.'); return; }
     if (colors.length === 0) { alert('Define at least 1 color.'); return; }
 
+    const shape = shapeSel.value as 'flat' | 'planet';
     const bgmVal = (document.getElementById('m-bgm') as HTMLSelectElement).value;
     const payload: Omit<MapData, 'id'> = {
       name,
       theme: (document.getElementById('m-theme') as HTMLSelectElement).value,
-      obstacleCount: Number((document.getElementById('m-obs') as HTMLInputElement).value),
-      floorSize: Number((document.getElementById('m-floor') as HTMLInputElement).value),
-      playZone: Number((document.getElementById('m-pz') as HTMLInputElement).value),
-      fogDensity: Number((document.getElementById('m-fog') as HTMLInputElement).value),
-      bgColor: (document.getElementById('m-bg') as HTMLInputElement).value,
-      seed: Number((document.getElementById('m-seed') as HTMLInputElement).value),
+      obstacleCount: pick('m-obs', data.obstacleCount),
+      floorSize: pick('m-floor', data.floorSize),
+      playZone: pick('m-pz', data.playZone),
+      fogDensity: pick('m-fog', data.fogDensity),
+      bgColor: dirty.has('m-bg') ? (document.getElementById('m-bg') as HTMLInputElement).value : data.bgColor,
+      seed: pick('m-seed', data.seed),
       isActive: (document.getElementById('m-active') as HTMLInputElement).checked,
       obstacleColors: colors,
       isWorkshop: (document.getElementById('m-workshop') as HTMLInputElement).checked,
       bgmFile: bgmVal || undefined,
+      shape,
+      planetRadius: shape === 'planet' ? Number((document.getElementById('m-radius') as HTMLInputElement).value) : null,
+      layout: data.layout ?? null,
       monsterId: (document.getElementById('m-monster') as HTMLSelectElement).value ? Number((document.getElementById('m-monster') as HTMLSelectElement).value) : undefined,
     };
 
@@ -342,7 +414,7 @@ export const renderMapForm = async (map: MapData | null, onSaved: (savedMap?: Ma
       alert('맵 설정이 저장되었습니다. 소환 몬스터 변경 사항은 해당 맵의 모든 인원이 퇴장 후 재입장 시 적용됩니다.');
       onSaved(savedResult);
     } catch (e: any) {
-      alert('Error: ' + e.message);
+      alert('저장 실패: ' + e.message);
     }
   });
 };

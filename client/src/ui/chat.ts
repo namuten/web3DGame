@@ -1,7 +1,8 @@
 export const initChat = (onSendMessage: (msg: string) => void) => {
     // 채팅 표시 컨테이너
     const chatContainer = document.createElement('div');
-    chatContainer.style.position = 'absolute';
+    chatContainer.id = 'chat-container';
+chatContainer.style.position = 'absolute';
     chatContainer.style.bottom = '120px';
     chatContainer.style.left = '20px';
     chatContainer.style.width = '300px';

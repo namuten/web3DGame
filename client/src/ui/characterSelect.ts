@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { disposeTree } from '../game/disposeTree';
 import { createCharacterModel } from '../game/characterModel';
 import { toThreeColor } from '../utils';
 
@@ -27,15 +28,20 @@ interface CharacterData {
   voiceId?: string;
 }
 
+// 스냅샷용 렌더러는 하나만 만들어 계속 쓴다. 호출마다 새로 만들면 WebGL 컨텍스트가 쌓여 브라우저가 경고한다.
+let snapshotRenderer: THREE.WebGLRenderer | null = null;
+
 export const renderSnapshot = (char: { bodyColor: string; flowerColor: string; visorColor: string; flowerType: string; visorType?: string }): Promise<string> => {
   return new Promise((resolve) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 160;
-    canvas.height = 160;
-
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    renderer.setSize(160, 160);
-    renderer.setClearColor(0xA2D2FF);
+    if (!snapshotRenderer) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 160;
+      snapshotRenderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+      snapshotRenderer.setSize(160, 160);
+      snapshotRenderer.setClearColor(0xA2D2FF);
+    }
+    const renderer = snapshotRenderer;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xA2D2FF);
@@ -54,8 +60,8 @@ export const renderSnapshot = (char: { bodyColor: string; flowerColor: string; v
     scene.add(model);
 
     renderer.render(scene, camera);
-    const dataUrl = canvas.toDataURL('image/png');
-    renderer.dispose();
+    const dataUrl = renderer.domElement.toDataURL('image/png');
+    disposeTree(model);
     resolve(dataUrl);
   });
 };

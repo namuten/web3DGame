@@ -1,4 +1,4 @@
-import type { Vec3 } from './castRegistry.js';
+import type { Vec3, Surface } from '../surface/index.js';
 
 export interface MonsterLike {
   position: Vec3;
@@ -12,19 +12,19 @@ const SLOW_MS = 2000;
 const IMMUNE_MS = 3000;
 
 export function applyMonsterStatus(
-  m: MonsterLike, kind: 'slow' | 'knockback', dir: Vec3, force: number, playZone: number, now: number,
+  m: MonsterLike, kind: 'slow' | 'knockback', dir: Vec3, force: number, surface: Surface, now: number,
 ): boolean {
   if (now < (m.immuneUntil?.[kind] ?? 0)) return false;
 
   if (kind === 'slow') {
     m.slowUntil = now + SLOW_MS;
   } else {
-    const len = Math.hypot(dir.x, dir.z);
-    if (len > 0) {
-      const half = playZone / 2;
-      m.position.x = Math.max(-half, Math.min(half, m.position.x + (dir.x / len) * force));
-      m.position.z = Math.max(-half, Math.min(half, m.position.z + (dir.z / len) * force));
-    }
+    const moved = surface.keepInside(surface.moveAlong(m.position, dir, force).pos, 'play');
+    // 행성에서는 위치 전체가 바뀌므로 땅에 다시 붙인다. 평면은 y가 그대로다
+    const final = surface.kind === 'planet' ? surface.snapToGround(moved, 0) : moved;
+    m.position.x = final.x;
+    m.position.y = final.y;
+    m.position.z = final.z;
   }
   m.immuneUntil = { ...m.immuneUntil, [kind]: now + IMMUNE_MS };
   return true;

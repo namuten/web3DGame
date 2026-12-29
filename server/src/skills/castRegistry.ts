@@ -2,7 +2,10 @@ import { v4 as uuidv4 } from 'uuid';
 import { deriveStats } from './rules.js';
 import type { SkillDef, DerivedStats } from './rules.js';
 
-export type Vec3 = { x: number; y: number; z: number };
+import type { Vec3 } from '../surface/index.js';
+export type { Vec3 };
+
+const distance3D = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 export const RANGE_TOLERANCE = 5;
 export const ZONE_TICK_MS = 500;
@@ -50,7 +53,9 @@ export class CastRegistry {
     return { ok: true, castId };
   }
 
-  registerHit(castId: string, casterId: string, targetId: string, targetPos: Vec3, now: number): HitResult {
+  registerHit(castId: string, casterId: string, targetId: string, targetPos: Vec3, now: number,
+    distance: (a: Vec3, b: Vec3) => number = distance3D,
+  ): HitResult {
     const c = this.casts.get(castId);
     if (!c) return { ok: false, reason: 'unknown_cast' };
     if (c.casterId !== casterId) return { ok: false, reason: 'not_owner' };
@@ -58,7 +63,7 @@ export class CastRegistry {
     const isHeal = c.def.effect === 'heal';
     if (targetId === casterId && !isHeal) return { ok: false, reason: 'self_not_allowed' };
 
-    const dist = Math.hypot(targetPos.x - c.origin.x, targetPos.y - c.origin.y, targetPos.z - c.origin.z);
+    const dist = distance(targetPos, c.origin);
     if (dist > c.derived.reach + RANGE_TOLERANCE) return { ok: false, reason: 'out_of_range' };
 
     const last = c.hits.get(targetId);

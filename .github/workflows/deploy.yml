@@ -1,8 +1,9 @@
 name: Deploy to GitHub Pages
 
+# 자동 배포는 껐다 (2026-12-29). 운영 배포는 deploy/server/deploy.sh로 직접 한다.
+# 이 워크플로는 GitHub의 Actions 탭에서 직접 눌렀을 때만 돌고, GitHub Pages만 갱신한다.
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -40,7 +41,9 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
+  # 꺼진 예전 서버로 배포하던 작업. 다시 쓰려면 Secrets와 아래 script를 새 서버에 맞게 고쳐야 한다
   deploy-to-server:
+    if: false
     needs: deploy
     runs-on: ubuntu-latest
     steps:

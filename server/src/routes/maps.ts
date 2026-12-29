@@ -5,6 +5,17 @@ import { requireAdmin } from '../middleware/adminAuth.js';
 
 const router = Router();
 
+/** shape / planetRadius / layout 입력 검증. 문제가 없으면 null, 있으면 오류 메시지 */
+export function validateShapeFields(body: any): string | null {
+  const { shape, planetRadius, layout } = body ?? {};
+  if (shape !== undefined && shape !== 'flat' && shape !== 'planet') return 'shape must be flat or planet';
+  if (shape === 'planet' && !(Number(planetRadius) >= 300)) return 'planetRadius must be >= 300';
+  if (layout !== undefined && layout !== null && (typeof layout !== 'object' || Array.isArray(layout))) {
+    return 'layout must be an object';
+  }
+  return null;
+}
+
 // 활성 맵 목록 (게임 로비용)
 router.get('/', async (_req: Request, res: Response) => {
   try {
@@ -52,7 +63,12 @@ router.get('/:id', async (req: Request, res: Response) => {
 router.post('/', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { name, theme, floorSize, playZone, obstacleCount,
-      obstacleColors, fogDensity, bgColor, seed, isActive, bgmFile, monsterId, isWorkshop } = req.body;
+      obstacleColors, fogDensity, bgColor, seed, isActive, bgmFile, monsterId, isWorkshop,
+      shape, planetRadius, layout } = req.body;
+
+    const shapeError = validateShapeFields(req.body);
+    if (shapeError) return res.status(400).json({ error: shapeError });
+    const isPlanet = shape === 'planet';
 
 
     if (!name || !theme) {
@@ -72,11 +88,12 @@ router.post('/', requireAdmin, async (req: Request, res: Response) => {
     const fSize = Number(floorSize ?? 400);
     const pZone = Number(playZone ?? 80);
 
-    if (fSize < 100 || fSize > 2000) {
+    // 행성 맵은 floorSize/playZone을 쓰지 않으므로 검증하지 않는다
+    if (!isPlanet && (fSize < 100 || fSize > 2000)) {
       return res.status(400).json({ error: 'floorSize must be between 100 and 2000' });
     }
     // 장애물이 바닥 끝에 걸치지 않도록 약간의 여유(10유닛)를 둠
-    if (pZone > (fSize / 2) - 10) {
+    if (!isPlanet && pZone > (fSize / 2) - 10) {
       return res.status(400).json({ error: 'playZone must be less than (floorSize / 2) - 10' });
     }
 
@@ -94,6 +111,9 @@ router.post('/', requireAdmin, async (req: Request, res: Response) => {
       bgmFile: bgmFile ?? null,
       monsterId: (monsterId !== undefined && monsterId !== null) ? Number(monsterId) : null,
       isWorkshop: Boolean(isWorkshop),
+      shape: isPlanet ? 'planet' : 'flat',
+      planetRadius: isPlanet ? Number(planetRadius) : null,
+      layout: layout ?? null,
     };
 
     const map = await MapModel.create(createData);
@@ -111,8 +131,11 @@ router.put('/:id', requireAdmin, async (req: Request, res: Response) => {
     const id = Number(req.params.id);
     const { obstacleColors, seed, fogDensity } = req.body;
 
+    const shapeError = validateShapeFields(req.body);
+    if (shapeError) return res.status(400).json({ error: shapeError });
+
     // 수정 시에도 범위 검증 (값이 제공된 경우만)
-    if (req.body.floorSize !== undefined) {
+    if (req.body.floorSize !== undefined && req.body.shape !== 'planet') {
       const fSize = Number(req.body.floorSize);
       if (fSize < 100 || fSize > 2000) {
         return res.status(400).json({ error: 'floorSize must be between 100 and 2000' });

@@ -49,6 +49,7 @@ export const showDownedTag = (parent: THREE.Object3D, respawnAt: number, serverN
   sprite.scale.set(3, 0.75, 1);
   sprite.position.set(0, 5, 0);
   sprite.renderOrder = 999;
+  sprite.raycast = () => {}; // 총알 레이캐스트 대상(다른 플레이어 하위)에서 제외
   parent.add(sprite);
   const tag: Tag = { sprite, ctx, texture, respawnAtLocal: Date.now() + (respawnAt - serverNow), lastText: '' };
   tags.set(parent, tag);

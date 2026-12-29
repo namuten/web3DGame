@@ -85,6 +85,7 @@ export const showChatBubble = (parentMesh: THREE.Object3D, text: string) => {
 
   sprite.scale.set(3.5, 1.28, 1.0);
   sprite.position.set(0, BUBBLE_Y, 0);
+  sprite.raycast = () => {}; // 총알 레이캐스트 대상(다른 플레이어 하위)에서 제외
 
   parentMesh.add(sprite);
   bubbles.set(parentMesh, { sprite, material, timeLeft: SHOW_DURATION + FADE_DURATION });

@@ -1,4 +1,5 @@
 // 협동 보스 라운드 규칙 (순수 함수). 설계: docs/superpowers/specs/2026-12-02-round-flow-design.md
+import type { Surface, Vec3 } from '../surface/index.js';
 
 export type RoundPhase = 'waiting' | 'fighting' | 'victory' | 'defeat' | 'break';
 
@@ -95,17 +96,26 @@ export function shouldAutoRevive(p: { hp: number; downedAt?: number }, now: numb
 }
 
 export function pickRespawnPos(
-  playZone: number, boss: { x: number; z: number } | null, rand: () => number = Math.random,
-): { x: number; y: number; z: number } {
-  const range = playZone * 0.8;
-  for (let i = 0; i < RESPAWN_TRIES; i++) {
-    const x = (rand() - 0.5) * range;
-    const z = (rand() - 0.5) * range;
-    if (!boss || Math.hypot(x - boss.x, z - boss.z) >= RESPAWN_MIN_BOSS_DIST) return { x, y: 1, z };
+  surface: Surface, boss: Vec3 | null, rand: () => number = Math.random,
+): Vec3 {
+  // 맵에 정해 둔 스폰 지점이 있으면(행성) 그중에서 고른다
+  const spawns = surface.spawnPoints('players');
+  if (spawns.length > 0) {
+    const far = boss ? spawns.filter(p => surface.distance(p, boss) >= RESPAWN_MIN_BOSS_DIST) : spawns;
+    if (far.length > 0) return far[Math.min(far.length - 1, Math.floor(rand() * far.length))]!;
+    let best = spawns[0]!;
+    let bestDist = -1;
+    for (const p of spawns) {
+      const d = surface.distance(p, boss!);
+      if (d > bestDist) { bestDist = d; best = p; }
+    }
+    return best;
   }
-  const s = (v: number) => (v >= 0 ? 1 : -1);
-  const edge = playZone * 0.4;
-  return { x: -s(boss!.x) * edge, y: 1, z: -s(boss!.z) * edge };
+  for (let i = 0; i < RESPAWN_TRIES; i++) {
+    const p = surface.randomPoint(rand);
+    if (!boss || surface.distance(p, boss) >= RESPAWN_MIN_BOSS_DIST) return p;
+  }
+  return surface.farPointFrom(boss!);
 }
 
 export function toRoundState(r: RoomRound, now: number): RoundStatePayload {

@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { disposeTree } from './disposeTree';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { scene } from '../engine/scene';
-import { getGroundHeight } from './world';
+import { getSurface, toVec3, toThree } from './surfaceState';
 import { soundManager } from '../audio/soundManager';
 import { SERVER_URL } from '../network/config';
+import type { BossState } from '../ui/roundHUD';
 
 
 export interface MonsterData {
@@ -11,6 +13,8 @@ export interface MonsterData {
     mapId?: string;
     position: { x: number; y: number; z: number };
     targetId?: string | null;
+    heading?: { x: number; y: number; z: number }; // 보스가 보는 방향 (단위벡터)
+    state?: BossState;
     speed?: number;
     alive?: boolean;
     hp?: number;
@@ -45,7 +49,11 @@ class MonsterManager {
     private readonly STOP_DELAY = 0.5;
 
     private facingAngle = 0;
+    private heading: THREE.Vector3 | null = null; // 서버가 알려 준 보는 방향. 없으면 이동 방향을 본다
+    public state: BossState | null = null;
     private currentVisualY = 0;
+    private topY = 0;      // 모델 맨 위 높이 (원점 기준, 크기 1일 때). 머리 위 막대 위치에 쓴다
+    private halfWidth = 0; // 모델 가로 반너비 (크기 1일 때)
     private baseScale = 1.0; // 추가: 정규화된 기본 스케일 저장용
     private baseYOffset = 0; // 추가: 바운딩 박스 기반 캐릭터 하단 Y 오프셋
 
@@ -58,6 +66,9 @@ class MonsterManager {
     spawn(data: MonsterData) {
         console.log(`[MonsterClientLog] Spawn GLTF Request Received:`, data);
         if (this.monsterMesh) this.remove();
+        this.heading = null;
+        this.state = null;
+        this.setSense(data);
 
         // 서버에서 받은 스케일 값 적용
         if (data.scale !== undefined) {
@@ -87,17 +98,20 @@ class MonsterManager {
             // 기본 높이 기준(약 20유닛)으로 맞추기 위한 로컬 배율 계산
             const normalizeScale = maxDim > 0 ? 20.0 / maxDim : 1.0;
             this.baseScale = normalizeScale; // 계산된 스케일을 저장
+            this.topY = box.max.y;
+            this.halfWidth = Math.max(size.x, size.z) / 2;
             const finalScale = this.currentScale * this.baseScale;
 
             this.monsterMesh = group;
             this.monsterMesh.scale.setScalar(finalScale);
 
             // 위치 설정 (발바닥이 지면에 닿도록 Y 오프셋 계산)
-            const groundY = getGroundHeight(data.position.x, data.position.z);
+            const surface = getSurface();
+            const groundY = surface.groundHeight(toVec3(data.position as THREE.Vector3));
             // 모델의 바닥점이 원점(0,0,0) 근처라고 가정하되, 바운딩 박스 하단을 정확히 맞춤
             const bottomY = box.min.y * finalScale;
             this.baseYOffset = -bottomY; // 하단을 맞추기 위한 오프셋 저장
-            this.monsterMesh.position.set(data.position.x, groundY + this.baseYOffset, data.position.z);
+            toThree(surface.snapToGround(toVec3(data.position as THREE.Vector3), this.baseYOffset), this.monsterMesh.position);
 
             scene.add(this.monsterMesh);
 
@@ -177,7 +191,13 @@ class MonsterManager {
         });
     }
 
-    update(data: { position: { x: number, y: number, z: number } }) {
+    private setSense(data: Pick<MonsterData, 'heading' | 'state'>) {
+        if (data.heading) this.heading = new THREE.Vector3(data.heading.x, data.heading.y, data.heading.z);
+        if (data.state) this.state = data.state;
+    }
+
+    update(data: Pick<MonsterData, 'position' | 'heading' | 'state'>) {
+        this.setSense(data); // 모델을 읽는 중에도 상태는 기억한다
         if (!this.monsterMesh) return;
         this.targetPos.set(data.position.x, data.position.y, data.position.z);
     }
@@ -235,16 +255,16 @@ class MonsterManager {
 
         // 3. 위치/스케일 보간
         this.currentPos.lerp(this.targetPos, 0.12);
-        const targetGroundY = getGroundHeight(this.currentPos.x, this.currentPos.z) + this.baseYOffset;
+        const surface = getSurface();
+        // 지면 높이: 평면은 y, 행성은 중심에서의 반경
+        const targetGroundY = surface.groundHeight(toVec3(this.currentPos)) + this.baseYOffset;
         this.currentVisualY = THREE.MathUtils.lerp(this.currentVisualY, targetGroundY, 0.15); // 높이 보간 추가
         this.currentScale += (this.targetScale - this.currentScale) * 0.1;
 
         // 4. 현재 실제 위치 계산
-        const currentRealPos = new THREE.Vector3(
-            this.currentPos.x,
-            this.currentVisualY,
-            this.currentPos.z
-        );
+        const currentRealPos = surface.kind === 'planet'
+            ? this.currentPos.clone().normalize().multiplyScalar(this.currentVisualY)
+            : new THREE.Vector3(this.currentPos.x, this.currentVisualY, this.currentPos.z);
 
         // 5. 월드 속도 계산 (이동/정지 판정)
         const worldVel = new THREE.Vector3()
@@ -262,19 +282,34 @@ class MonsterManager {
 
         // 6. 그룹 위치 및 균일 스케일 적용
         this.monsterMesh.position.copy(currentRealPos);
-        this.monsterMesh.scale.setScalar(this.currentScale * this.baseScale);
+        const finalScale = this.currentScale * this.baseScale;
+        this.monsterMesh.scale.setScalar(finalScale);
 
-        // 7. 이동 방향으로 부드럽게 회전
-        if (this.isMoving) {
-            const velXZ = new THREE.Vector2(worldVel.x, worldVel.z);
-            if (velXZ.length() > 0.5) {
-                const targetAngle = Math.atan2(velXZ.x, velXZ.y);
+        // 7. 보는 방향(서버가 안 주면 이동 방향)으로 부드럽게 회전. 멈춰서 둘러볼 때도 돈다
+        const lookDir = this.heading ?? (this.isMoving ? worldVel : null);
+        if (lookDir) {
+            // 접평면 기준: 오른쪽 성분과 뒤쪽(-forward) 성분 (평면에서는 x, z)
+            const basis = surface.tangentBasis(toVec3(currentRealPos));
+            const right = lookDir.dot(toThree(basis.right));
+            const back = -lookDir.dot(toThree(basis.forward));
+            if (Math.hypot(right, back) > 0.5) {
+                const targetAngle = Math.atan2(right, back);
                 let diff = targetAngle - this.facingAngle;
                 while (diff > Math.PI) diff -= Math.PI * 2;
                 while (diff < -Math.PI) diff += Math.PI * 2;
                 this.facingAngle += diff * 0.12;
-                this.monsterMesh.rotation.y = this.facingAngle;
+                this.monsterMesh.quaternion.setFromAxisAngle(toThree(basis.up), this.facingAngle);
             }
+        }
+        if (surface.kind === 'planet') {
+            // 행성: 몸의 y축을 up에 맞추고, 진행 방향(facingAngle)으로 돌린다
+            const b = surface.tangentBasis(toVec3(currentRealPos));
+            const up = toThree(b.up);
+            const facing = toThree(b.right).multiplyScalar(Math.sin(this.facingAngle))
+                .addScaledVector(toThree(b.forward), -Math.cos(this.facingAngle));
+            this.monsterMesh.quaternion.setFromRotationMatrix(
+                new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, facing), up, facing),
+            );
         }
 
 
@@ -302,9 +337,24 @@ class MonsterManager {
         }
     }
 
+    /** 보스 머리 위 한 점 (표면 위쪽으로). 모델 크기로만 정해서 막대가 흔들리지 않는다 */
+    getHeadPos(out: THREE.Vector3): THREE.Vector3 | null {
+        const m = this.monsterMesh;
+        if (!m) return null;
+        const up = toThree(getSurface().up(toVec3(m.position)));
+        return out.copy(m.position).addScaledVector(up, this.topY * this.currentScale * this.baseScale + 1.5);
+    }
+
+    getHalfWidth(): number {
+        return this.halfWidth * this.currentScale * this.baseScale;
+    }
+
     remove() {
+        this.state = null;
+        this.heading = null;
         if (this.monsterMesh) {
-            scene.remove(this.monsterMesh);
+            this.mixer?.uncacheRoot(this.monsterMesh);
+            disposeTree(this.monsterMesh); // 씬에서 떼고 geometry·재질·텍스처·뼈대 텍스처를 정리한다
             this.monsterMesh = null;
             this.mixer = null;
             this.animations.clear();

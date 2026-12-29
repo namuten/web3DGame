@@ -1,10 +1,14 @@
 import type { Server, Socket } from 'socket.io';
 import { CastRegistry } from './castRegistry.js';
 import type { Vec3 } from './castRegistry.js';
+import { vec } from '../surface/index.js';
+import type { Surface } from '../surface/index.js';
 import { validateSkillDef, deriveStats } from './rules.js';
 import type { SkillDef } from './rules.js';
 import { applyMonsterStatus } from './monsterStatus.js';
 import type { Dummy } from './dummies.js';
+import type { Resident } from '../game/residents.js';
+import type { BuildingRuntime } from '../game/buildingState.js';
 import * as SkillModel from '../models/Skill.js';
 import type { SkillRecord } from '../models/Skill.js';
 
@@ -14,15 +18,29 @@ export interface SkillContext {
   dummies: Record<string, Dummy[]>;
   workshopRooms: Set<string>;
   registry: CastRegistry;
-  playZoneOf(room: string): number;
+  surfaceOf(room: string): Surface;
   /** 보스 처치 공통 처리 (라운드 승리 판정 포함). label은 채팅에 쓰는 막타 표시 */
   onBossDefeated(room: string, label: string): void;
   /** 이 방에서 지금 플레이어 피해(damage/slow/knockback)가 허용되는지 */
   damageAllowed(room: string): boolean;
+  /** 이 방의 주민 목록 (행성 맵만. 없으면 undefined) */
+  residentsOf(room: string): Resident[] | undefined;
+  /** 서 있는 건물을 대상으로 찾는다 (행성 맵만). pos는 건물 중심 */
+  buildingTarget(room: string, buildingId: string): { ref: BuildingRuntime; pos: Vec3; radius: number } | null;
+  /** 건물에 피해를 준다 (알림·붕괴 시작은 호출된 쪽이 한다) */
+  damageBuilding(room: string, building: BuildingRuntime, amount: number, attackerName: string): void;
+  /** 주민에게 피해를 준다 (도망·반격·쓰러짐 처리와 알림은 호출된 쪽이 한다) */
+  damageResident(room: string, resident: Resident, attackerId: string, attackerName: string, damage: number): void;
+  /** 보스에게 피해를 준다 (기습·어그로·알림·처치까지). label은 처치 때 채팅에 쓴다. 총도 같은 함수를 쓴다 */
+  damageBoss(room: string, attackerId: string, amount: number, label: string): void;
+  /** 보스에게 둔화·밀치기가 실제로 걸렸다 (어그로) */
+  bossStatusApplied(room: string, attackerId: string): void;
+  /** 총이나 스킬 소리가 났다 */
+  noise(room: string, pos: Vec3): void;
 }
 
 const SLOW_DURATION_MS = 2000;
-const MAX_ORIGIN_DIST = 6; // client origin (flower) may be slightly ahead of the player; compare x/z only
+const MAX_ORIGIN_DIST = 6; // client origin (flower) may be slightly ahead of the player; compare surface distance only
 const SKILL_CACHE_TTL_MS = 10_000;
 const MAX_ID_LEN = 64;
 
@@ -65,19 +83,20 @@ function parseVec3(v: unknown): Vec3 | null {
   return { x, y, z };
 }
 
-function horizontalUnit(from: Vec3, to: Vec3): Vec3 | null {
-  const dx = to.x - from.x;
-  const dz = to.z - from.z;
-  const len = Math.hypot(dx, dz);
-  return len > 1e-6 ? { x: dx / len, y: 0, z: dz / len } : null;
-}
-
 type Target =
   | { kind: 'player'; ref: any; pos: Vec3 }
   | { kind: 'boss'; ref: any; pos: Vec3 }
-  | { kind: 'dummy'; ref: Dummy; pos: Vec3 };
+  | { kind: 'dummy'; ref: Dummy; pos: Vec3 }
+  | { kind: 'resident'; ref: Resident; pos: Vec3 }
+  | { kind: 'building'; ref: BuildingRuntime; pos: Vec3; radius: number };
 
-function resolveTarget(ctx: SkillContext, room: string, targetId: string): Target | null {
+/** 스킬 사거리 거리. 건물은 중심이 아니라 가장자리(바닥 대각선 반지름만큼 안쪽) 기준 */
+export function rangeDistanceFor(surface: Surface, target: { kind: string; radius?: number }) {
+  const radius = target.kind === 'building' ? (target.radius ?? 0) : 0;
+  return (a: Vec3, b: Vec3) => Math.max(0, surface.distance(a, b) - radius);
+}
+
+export function resolveTarget(ctx: SkillContext, room: string, targetId: string): Target | null {
   if (Object.prototype.hasOwnProperty.call(ctx.players, targetId)) {
     const p = ctx.players[targetId];
     if (p && p.mapId === room) {
@@ -91,9 +110,24 @@ function resolveTarget(ctx: SkillContext, room: string, targetId: string): Targe
     const pos = parseVec3(m.position);
     return pos ? { kind: 'boss', ref: m, pos } : null;
   }
+  if (targetId.startsWith('building_')) {
+    const t = ctx.buildingTarget(room, targetId.slice('building_'.length));
+    return t ? { kind: 'building', ref: t.ref, pos: t.pos, radius: t.radius } : null;
+  }
+  if (targetId.startsWith('resident_')) {
+    const r = ctx.residentsOf(room)?.find((x) => x.id === targetId);
+    return r && r.state !== 'down' ? { kind: 'resident', ref: r, pos: r.pos } : null;
+  }
   const d = ctx.dummies[room]?.find((x) => x.id === targetId);
   if (d) return { kind: 'dummy', ref: d, pos: d.position };
   return null;
+}
+
+/** 건물은 damage 효과만 받는다 (회복·감속·넉백은 영향 없음) */
+export function applyBuildingEffect(
+  ctx: SkillContext, room: string, building: BuildingRuntime, effect: SkillDef['effect'], amount: number, attackerName: string,
+): void {
+  if (effect === 'damage') ctx.damageBuilding(room, building, amount, attackerName);
 }
 
 export function registerSkillHandlers(io: Server, socket: Socket, ctx: SkillContext): void {
@@ -113,7 +147,7 @@ export function registerSkillHandlers(io: Server, socket: Socket, ctx: SkillCont
       if (!player || !player.mapId) return;
       const room: string = player.mapId;
       const pp = parseVec3(player.position);
-      if (pp && Math.hypot(origin.x - pp.x, origin.z - pp.z) > MAX_ORIGIN_DIST) return reject('bad_origin', typeof data.skillId === 'number' && data.draft == null ? data.skillId : null);
+      if (pp && ctx.surfaceOf(room).distance(origin, pp) > MAX_ORIGIN_DIST) return reject('bad_origin', typeof data.skillId === 'number' && data.draft == null ? data.skillId : null);
 
       const isDraft = data.draft !== undefined && data.draft !== null;
       let def: SkillDef;
@@ -171,6 +205,7 @@ export function registerSkillHandlers(io: Server, socket: Socket, ctx: SkillCont
         direction,
         cooldownMs: derived.cooldownMs,
       });
+      ctx.noise(room, origin);
     } catch (err) {
       console.error('[Skill] USE_SKILL failed:', err);
       reject('server_error', skillId);
@@ -196,13 +231,14 @@ export function registerSkillHandlers(io: Server, socket: Socket, ctx: SkillCont
       if (target.kind === 'player' && !(target.ref.hp > 0) && meta && meta.effect !== 'heal') return;
 
       const now = Date.now();
-      const r = ctx.registry.registerHit(castId, socket.id, targetId, target.pos, now);
+      const surface = ctx.surfaceOf(room);
+      const r = ctx.registry.registerHit(castId, socket.id, targetId, target.pos, now, rangeDistanceFor(surface, target));
       if (!r.ok) return;
       const { def, amount } = r;
       const derived = deriveStats(def);
       const origin = meta?.origin ?? target.pos;
-      const dir = horizontalUnit(origin, target.pos)
-        ?? (meta ? horizontalUnit({ x: 0, y: 0, z: 0 }, meta.direction) : null)
+      const dir = surface.tangentToward(origin, target.pos)
+        ?? (meta ? surface.tangentToward(origin, vec.add(origin, meta.direction)) : null)
         ?? { x: 0, y: 0, z: 0 };
 
       switch (target.kind) {
@@ -235,15 +271,21 @@ export function registerSkillHandlers(io: Server, socket: Socket, ctx: SkillCont
           const m = target.ref;
           if (def.effect === 'heal') return;
           if (def.effect === 'damage') {
-            m.hp -= amount;
-            if (m.hp <= 0) {
-              const label = meta?.label ?? String(caster.name || '익명');
-              ctx.onBossDefeated(room, `${label}의 '${def.name}'`);
-            } else {
-              io.to(room).emit('MONSTER_DAMAGED', { id: m.id, hp: m.hp, maxHp: m.maxHp, scale: 1.0 });
-            }
-          } else {
-            applyMonsterStatus(m, def.effect, dir, derived.knockbackForce, ctx.playZoneOf(room), now);
+            const label = meta?.label ?? String(caster.name || '익명');
+            ctx.damageBoss(room, socket.id, amount, `${label}의 '${def.name}'`);
+          } else if (applyMonsterStatus(m, def.effect, dir, derived.knockbackForce, surface, now)) {
+            ctx.bossStatusApplied(room, socket.id);
+          }
+          return;
+        }
+        case 'building': {
+          applyBuildingEffect(ctx, room, target.ref, def.effect, amount, meta?.label ?? String(caster.name || '익명'));
+          return;
+        }
+        case 'resident': {
+          // 주민은 아무 때나 맞는다. 피해 효과만 적용하고 slow/knockback/heal은 이번 범위 밖
+          if (def.effect === 'damage') {
+            ctx.damageResident(room, target.ref, socket.id, meta?.label ?? String(caster.name || '익명'), amount);
           }
           return;
         }

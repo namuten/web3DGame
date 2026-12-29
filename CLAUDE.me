@@ -12,7 +12,7 @@
 | 어드민 | TypeScript, Vite 8, Three.js (3D 프리뷰) |
 | 서버 | Node.js, Express 5, Socket.IO 4, TypeScript |
 | DB | MySQL (mysql2/promise) |
-| 배포 | Docker Compose, GitHub Actions |
+| 배포 | Docker Compose, `deploy/server/deploy.sh` (직접 실행) |
 | 도메인 | namuten.duckdns.org (VPS 220.85.41.214) |
 
 ---
@@ -114,7 +114,7 @@ Express REST API + Socket.IO 실시간 게임 서버를 **단일 프로세스**�
 
 * REST API: 캐릭터 CRUD, 맵 CRUD, 몬스터 용어 CRUD
 * WebSocket: 플레이어 접속·이동·사격·채팅·데미지 동기화
-* 보스 슬라임 AI (가장 가까운 플레이어 추적, 충돌 처치, 체력 회복)
+* 보스 슬라임 AI (순찰·발견·어그로, 접촉 피해와 튕김, 도망과 회복 — `docs/game-design.md` 4-7절)
 * 맵별 룸 관리 (Socket.IO Room)
 * 맵별 접속자 수 브로드캐스트
 * 근접 HP 회복 시스템 (1초 간격, 2.5유닛 이내)
@@ -250,7 +250,7 @@ services:
 
 ## GitHub Actions
 
-`.github/workflows/` 디렉터리에 CI/CD 워크플로우가 정의되어 있다.
+`.github/workflows/deploy.yml`은 직접 눌렀을 때만 돌고 GitHub Pages만 갱신한다. 자동 배포는 꺼져 있고, 운영 배포는 `deploy/server/deploy.sh`로 한다.
 
 ---
 

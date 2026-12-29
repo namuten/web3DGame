@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { scene } from '../engine/scene';
 import type { MapConfig } from '../types/map';
+import { getSurface, setSurfaceFromConfig } from './surfaceState';
+import { camera } from '../engine/camera';
+import { parseLayout } from '../surface';
+import { initPlanetWorld, clearPlanetWorld } from './planetWorld';
+import { clearPlanetCity } from './buildings';
+import { clearResidents } from './residents';
+import { clearBuildingFx } from './buildingFx';
+import { disposeTree } from './disposeTree';
 
 export const worldCollidables: THREE.Object3D[] = [];
 export let currentMapConfig: MapConfig | null = null;
@@ -15,21 +23,6 @@ let skyGroup: THREE.Group | null = null;
 /** 
  * 지면 높이 계산 함수 (노이즈 기반)
  */
-export const getGroundHeight = (x: number, z: number): number => {
-  if (!currentMapConfig) return 0;
-  
-  // 맵 범위를 벗어나면 기본 높이(-60) 또는 0 반환
-  const half = currentMapConfig.floorSize / 2;
-  if (Math.abs(x) > half || Math.abs(z) > half) return -60;
-
-  const s = currentMapConfig.seed;
-  // 여러 층의 정현파를 조합해 자연스러운 지형 생성
-  const h = (Math.sin(x * 0.04 + s) * Math.cos(z * 0.04 + s) * 4.5) + 
-            (Math.sin(x * 0.1 + z * 0.07) * 2.0) +
-            (Math.cos(x * 0.2) * Math.sin(z * 0.2) * 0.5);
-  return h;
-};
-
 export const updateWorld = (time: number) => {
   // 1. 물 요동 애니메이션
   if (waterObj) {
@@ -71,16 +64,38 @@ export const updateWorld = (time: number) => {
 
 export const initWorld = (config: MapConfig) => {
   currentMapConfig = config;
+  setSurfaceFromConfig(config);
   
   // 이전 맵 오브젝트 초기화
-  worldCollidables.forEach(obj => scene.remove(obj));
-  scene.children.filter(c => c.userData.isWorldObj).forEach(obj => scene.remove(obj));
   worldCollidables.length = 0;
+  scene.children.filter(c => c.userData.isWorldObj).forEach(disposeTree);
+  scene.children.filter(c => c instanceof THREE.Light).forEach(disposeTree);
   
+  clearPlanetWorld();
+  clearBuildingFx();
+  clearResidents(); // 이전 맵의 주민 정리 (새 주민은 RESIDENTS_INIT으로 온다)
+  clearPlanetCity();
+  const surface = getSurface();
+  if (surface.kind === 'planet') {
+    const parsed = parseLayout(config.layout);
+    if (parsed.ok) {
+      clouds.length = 0;
+      birds.length = 0;
+      if (skyGroup) disposeTree(skyGroup);
+      skyGroup = null;
+      waterObj = null;
+      celestialObj = null;
+      initPlanetWorld(config, surface, parsed.layout);
+      return;
+    }
+  }
+  camera.far = 1000; // 행성에서 늘렸던 값을 되돌린다
+  camera.updateProjectionMatrix();
+
   // 하늘 요소 초기화
   clouds.length = 0;
   birds.length = 0;
-  if (skyGroup) scene.remove(skyGroup);
+  if (skyGroup) disposeTree(skyGroup);
   skyGroup = new THREE.Group();
   scene.add(skyGroup);
 
@@ -166,7 +181,7 @@ export const initWorld = (config: MapConfig) => {
     
     // 윗면(y > 0)인 정점들만 굴곡 적용
     if (y > 0) {
-      const h = getGroundHeight(x, z);
+      const h = getSurface().groundHeight({ x, y: 0, z });
       posAttr.setY(i, y + h);
     } else {
       // 아랫면은 살짝 불규칙하게 깎인 느낌 추가
@@ -324,7 +339,7 @@ export const initWorld = (config: MapConfig) => {
     const limit = config.playZone;
     const rx = seededRandom() * limit * 2 - limit;
     const rz = seededRandom() * limit * 2 - limit;
-    const groundY = getGroundHeight(rx, rz);
+    const groundY = getSurface().groundHeight({ x: rx, y: 0, z: rz });
 
     obstacle.position.set(rx, groundY, rz);
     

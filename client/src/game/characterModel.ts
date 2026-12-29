@@ -1,3 +1,4 @@
+import { disposeTree } from './disposeTree';
 import * as THREE from 'three';
 
 /**
@@ -57,6 +58,7 @@ export const createCharacterModel = (bodyColor: number = 0xffb7b2, flowerColor: 
   // 몸체 색상 변경
   (root as any).setBodyColor = (newColor: number) => {
     const newMat = new THREE.MeshStandardMaterial({ color: newColor, roughness: 0.1, metalness: 0 });
+    (topCyl.material as THREE.Material).dispose();
     topCyl.material = newMat;
     topSphere.material = newMat;
   };
@@ -66,7 +68,7 @@ export const createCharacterModel = (bodyColor: number = 0xffb7b2, flowerColor: 
     if ((visor as any).setVisorColor) (visor as any).setVisorColor(newColor);
   };
   (root as any).setVisorStyle = (newColor: number, newType: string) => {
-    upperBody.remove(visor);
+    disposeTree(visor); // 이전 바이저의 geometry·재질을 정리한다
     visor = createVisorModel(newColor, newType);
     visor.position.set(0, 0.4, 0.48);
     upperBody.add(visor);
@@ -79,7 +81,7 @@ export const createCharacterModel = (bodyColor: number = 0xffb7b2, flowerColor: 
 
   // 꽃 종류 및 색상을 한 번에 변경 (geometry 재생성)
   (root as any).setFlowerStyle = (newType: string, newColor: number) => {
-    upperBody.remove(flower);
+    disposeTree(flower);
     flower = createFlowerModel(newColor, newType);
     flower.position.y = 0.6;
     upperBody.add(flower);

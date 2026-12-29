@@ -81,8 +81,16 @@ export const renderMapList = (
     themeLabel.className = 'text-[9px] uppercase tracking-widest text-tertiary font-bold';
     themeLabel.textContent = map.theme || 'Neutral';
 
+    const isPlanet = map.shape === 'planet';
+    const shapePill = document.createElement('span');
+    shapePill.className = `px-1 py-0.5 rounded-full text-[7px] font-black tracking-tighter ${
+      isPlanet ? 'bg-purple-100 text-purple-700' : 'bg-sky-100 text-sky-700'
+    }`;
+    shapePill.textContent = isPlanet ? '행성' : '평면';
+
     nameWrap.appendChild(name);
     nameWrap.appendChild(statusPill);
+    nameWrap.appendChild(shapePill);
     textGroup.appendChild(nameWrap);
     textGroup.appendChild(themeLabel);
     info.appendChild(thumb);

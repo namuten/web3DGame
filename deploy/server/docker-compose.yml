@@ -11,6 +11,7 @@ services:
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./certs:/etc/nginx/certs:ro
+    networks: [default, cad]
     depends_on:
       - web3d-client
       - web3d-server
@@ -55,3 +56,10 @@ services:
       - "80"
     restart: always
     logging: *log
+
+networks:
+  default:
+  # 도면 웹(cad-web)과 프록시만 쓰는 내부 네트워크. 바깥으로 나갈 수 없다
+  cad:
+    name: cad_net
+    internal: true

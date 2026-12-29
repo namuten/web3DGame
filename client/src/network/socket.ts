@@ -3,12 +3,15 @@ import { SERVER_URL } from './config';
 import * as THREE from 'three';
 
 import { scene } from '../engine/scene';
-import { playerMesh, setPlayerColor, getUpperYaw, getUpperPitch } from '../game/player';
+import { playerMesh, setPlayerColor, getUpperYaw, getUpperPitch, isGliding } from '../game/player';
 import { createCharacterModel } from '../game/characterModel';
 import { appendMessage } from '../ui/chat';
 import { addRemoteBullet, setRemotePlayerColor } from '../game/bullets';
 import { showChatBubble, removeChatBubble } from '../game/chatBubble';
 import { createNameTag } from '../game/nameTag';
+import { disposeTree } from '../game/disposeTree';
+import { createGliderMesh, disposeGliderMesh } from '../game/gliderModel';
+import { getSurface, toVec3 } from '../game/surfaceState';
 import { otherPlayers } from './players';
 import { toThreeColor } from '../utils';
 import type { CharacterSelection } from '../ui/characterSelect';
@@ -20,7 +23,11 @@ import { addPartyMember, updatePartyMemberHP, removePartyMember } from '../ui/pa
 import { renderSnapshot } from '../ui/characterSelect';
 import { soundManager } from '../audio/soundManager';
 import { tts } from '../tts/tts';
-import { setRoundState, setBossName, showDowned, hideDowned } from '../ui/roundHUD';
+import { setRoundState, setBossName, setBossAlert, setBossHealing, bossBarBottom, bottomLimit, showDowned, hideDowned, setBossHp, hideBossHp } from '../ui/roundHUD';
+import type { BossState } from '../ui/roundHUD';
+import { showDamageText } from '../game/floatingText';
+import { camera } from '../engine/camera';
+import { ambushText } from '../ui/bossBarPlace';
 import { showDownedTag, hideDownedTag, hideAllDownedTags } from '../game/downedTag';
 import { registerPlayerVoice, getVoiceOptions, unregisterPlayerVoice } from '../tts/characterVoices';
 
@@ -31,6 +38,7 @@ export const socket: Socket = io(SERVER_URL, { autoConnect: false });
 
 // 이름표 스프라이트 직접 참조 Map (getObjectByName 대신)
 const nameTags: Record<string, THREE.Group | THREE.Mesh> = {};
+const playerNames: Record<string, string> = {}; // 보스가 노리는 사람 이름 표시에 쓴다
 
 socket.on('connect', () => {
   console.log('서버에 연결되었습니다!', socket.id);
@@ -69,7 +77,8 @@ socket.on('current_players', (players: Record<string, any>) => {
         players[id].name,
         players[id].flowerType,
         players[id].visorType,
-        players[id].hp
+        players[id].hp,
+        players[id].gliding === true
       );
       registerPlayerVoice(id, players[id].voiceId || players[id].flowerType);
     } else {
@@ -109,14 +118,16 @@ socket.on('player_joined', (playerData: any) => {
     playerData.name,
     playerData.flowerType,
     playerData.visorType,
-    playerData.hp
+    playerData.hp,
+    playerData.gliding === true
   );
   registerPlayerVoice(playerData.id, playerData.voiceId || playerData.flowerType);
 });
 
 // 각 플레이어 이동 정보 수신 (자신 제외)
-socket.on('STATE_UPDATE', (updateInfo: { id: string, position: { x: number, y: number, z: number }, quaternion?: { _x: number, _y: number, _z: number, _w: number }, upperYaw?: number, upperPitch?: number }) => {
+socket.on('STATE_UPDATE', (updateInfo: { id: string, position: { x: number, y: number, z: number }, quaternion?: { _x: number, _y: number, _z: number, _w: number }, upperYaw?: number, upperPitch?: number, gliding?: boolean }) => {
   if (otherPlayers[updateInfo.id]) {
+    if (updateInfo.gliding !== undefined) setRemoteGliding(updateInfo.id, updateInfo.gliding === true);
     otherPlayers[updateInfo.id].position.set(
       updateInfo.position.x,
       updateInfo.position.y,
@@ -164,26 +175,54 @@ socket.on('SHOOT', (data: {
   addRemoteBullet(data.origin, data.direction, data.id);
 });
 
+// ─── 친구의 글라이더 ──────────────────────────────────────────
+// 친구 모델에 글라이더 메시를 붙였다 뗀다. 친구마다 하나, 천 색은 그 친구의 꽃 색.
+const remoteGliders = new Map<string, THREE.Group>();
+const remoteFlowerColors: Record<string, number> = {};
+
+export const isRemoteGliding = (id: string): boolean => remoteGliders.has(id);
+
+const setRemoteGliding = (id: string, on: boolean): void => {
+  const model = otherPlayers[id];
+  const has = remoteGliders.has(id);
+  if (on && !has && model) {
+    const mesh = createGliderMesh(remoteFlowerColors[id] ?? 0xffffff);
+    model.add(mesh);
+    remoteGliders.set(id, mesh);
+  } else if (!on && has) {
+    disposeGliderMesh(remoteGliders.get(id)!); // 모델에서 떼고 정리 (이후 disposeTree가 또 정리하지 않는다)
+    remoteGliders.delete(id);
+  }
+};
+
+/** 맵 전환 때 남은 친구 글라이더를 모두 정리한다 */
+export const clearRemoteGliders = (): void => {
+  for (const id of [...remoteGliders.keys()]) setRemoteGliding(id, false);
+};
+
 // 접속 종료 플레이어 수신 (월드에서 삭제)
 socket.on('player_left', (id: string) => {
   if (otherPlayers[id]) {
     removeChatBubble(otherPlayers[id]);
     hideDownedTag(otherPlayers[id]);
-    scene.remove(otherPlayers[id]);
+    setRemoteGliding(id, false); // 글라이더를 먼저 떼어 이중 dispose를 막는다
+    delete remoteFlowerColors[id];
+    disposeTree(otherPlayers[id]);
     delete otherPlayers[id];
     delete nameTags[id];
+    delete playerNames[id];
     removePartyMember(id);
     unregisterPlayerVoice(id);
   }
 });
 
 // 데미지 수신 처리
-socket.on('PLAYER_DAMAGED', (data: { targetId: string, hp: number, shooterId: string, direction: { x: number, y: number, z: number } }) => {
+socket.on('PLAYER_DAMAGED', (data: { targetId: string, hp: number, shooterId: string, direction: { x: number, y: number, z: number }, knockback?: number }) => {
   const dir = new THREE.Vector3(data.direction.x, data.direction.y, data.direction.z);
 
   if (data.targetId === socket.id) {
     // 내가 맞았을 때
-    import('../game/player').then(m => m.applyDamage(data.hp, dir));
+    import('../game/player').then(m => m.applyDamage(data.hp, dir, data.knockback));
     updatePartyMemberHP('local', data.hp);
     if (data.hp > 0) hideDowned(); // 친구가 살려줌
   } else if (otherPlayers[data.targetId]) {
@@ -215,7 +254,8 @@ function addOtherPlayer(
   name: string = '익명',
   flowerType: string = 'daisy',
   visorType: string = 'normal',
-  hp: number = 100
+  hp: number = 100,
+  gliding: boolean = false
 ) {
   if (otherPlayers[id]) return;
 
@@ -224,6 +264,7 @@ function addOtherPlayer(
   const visorNum = toThreeColor(visorColor);
 
   setRemotePlayerColor(id, bodyNum);
+  remoteFlowerColors[id] = flowerNum;
 
   const model = createCharacterModel(bodyNum, flowerNum, flowerType, visorType);
   if ((model as any).setVisorStyle) {
@@ -241,9 +282,11 @@ function addOtherPlayer(
     model.add(tag);
   }
   nameTags[id] = tag;
+  playerNames[id] = name;
 
   scene.add(model);
   otherPlayers[id] = model;
+  if (gliding) setRemoteGliding(id, true); // 날고 있을 때 늦게 들어온 경우
 
   renderSnapshot({
     bodyColor, flowerColor, visorColor, flowerType, visorType
@@ -255,6 +298,18 @@ function addOtherPlayer(
 // 초당 20회 강제 전송 (딜레이 최소화)
 const BROADCAST_INTERVAL = 1000 / 20;
 let lastBroadcastTime = 0;
+
+// 행성에서 반대편 친구의 이름표가 땅 너머로 비쳐 보이지 않게, 표면 거리 150 넘으면 숨긴다
+const NAME_TAG_MAX_DIST = 150;
+export const updateNameTagVisibility = () => {
+  const surface = getSurface();
+  if (surface.kind !== 'planet') return;
+  for (const id in nameTags) {
+    const other = otherPlayers[id];
+    if (!other) continue;
+    nameTags[id].visible = surface.distance(toVec3(playerMesh.position), toVec3(other.position)) <= NAME_TAG_MAX_DIST;
+  }
+};
 
 export const broadcastLocalPosition = () => {
   const now = performance.now();
@@ -274,7 +329,8 @@ export const broadcastLocalPosition = () => {
       _w: playerMesh.quaternion.w
     },
     upperYaw: getUpperYaw(),
-    upperPitch: getUpperPitch()
+    upperPitch: getUpperPitch(),
+    gliding: isGliding()
   });
 };
 
@@ -297,11 +353,31 @@ export const sendShoot = (origin: THREE.Vector3, direction: THREE.Vector3) => {
 };
 
 // ─── 몬스터 시스템 추가 ───────────────────────────────────
+let bossState: BossState | null = null;
+let healTimer: ReturnType<typeof setTimeout> | undefined;
+
+const stopBossHealing = () => {
+  clearTimeout(healTimer);
+  setBossHealing(false);
+};
+
+const showBossSense = (data: { state?: BossState; targetId?: string | null }) => {
+  if (!data.state) return;
+  const targetId = data.targetId ?? null;
+  const name = targetId ? playerNames[targetId] ?? null : null;
+  setBossAlert(data.state, name, targetId !== null && targetId === socket.id);
+  if (data.state === 'chase' && bossState !== null && bossState !== 'chase') soundManager.playRumble(); // 추격 시작
+  bossState = data.state;
+};
 
 socket.on('MONSTER_SPAWN', (data: MonsterData) => {
   monsterManager.spawn(data);
   setBossName(data.name ?? '');
-  const msg = '도망가세요!';
+  if (data.maxHp) setBossHp(data.hp ?? data.maxHp, data.maxHp, data.name ?? '보스');
+  stopBossHealing();
+  bossState = null; // 도중에 들어와 이미 추격 중이어도 효과음은 내지 않는다
+  showBossSense(data);
+  const msg = '보스가 돌아다녀요. 몰래 다가가 보세요!';
   appendMessage('Boss Slime', msg, '#ff0000');
 
   // 시스템 음성 안내
@@ -325,16 +401,35 @@ socket.on('MONSTER_SPAWN', (data: MonsterData) => {
   setTimeout(() => { if (banner.parentNode) banner.remove(); }, 5000);
 });
 
-socket.on('MONSTER_UPDATE', (data: { id: string, position: { x: number, y: number, z: number } }) => {
+socket.on('MONSTER_UPDATE', (data: MonsterData) => {
   monsterManager.update(data);
+  showBossSense(data);
+});
+
+// 회복은 피격 소리·번쩍임 없이 막대만 채운다
+socket.on('MONSTER_HEALED', (data: { id: string, hp: number, maxHp: number }) => {
+  setBossHp(data.hp, data.maxHp);
+  setBossHealing(true);
+  clearTimeout(healTimer);
+  healTimer = setTimeout(() => setBossHealing(false), 1500);
+});
+
+socket.on('BOSS_AMBUSH', (_data: { playerId: string, damage: number }) => {
+  const boss = monsterManager.monsterMesh;
+  const text = boss && ambushText(boss.position, camera, window.innerHeight, bossBarBottom(), bottomLimit());
+  if (text) showDamageText(text.at, '기습! 피해 2배', '#ffd93d', 0, text.size);
 });
 
 socket.on('MONSTER_DAMAGED', (data: { id: string, hp: number, maxHp: number, scale?: number }) => {
   monsterManager.damage(data.hp, data.maxHp, data.scale || 1.0);
+  setBossHp(data.hp, data.maxHp);
 });
 
 socket.on('MONSTER_DEFEATED', (_data: { id: string }) => {
   monsterManager.remove();
+  stopBossHealing();
+  bossState = null;
+  hideBossHp();
   // 이펙트나 UI 처리가 필요하다면 추가
 });
 

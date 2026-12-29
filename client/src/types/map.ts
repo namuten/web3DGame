@@ -9,6 +9,9 @@ export interface MapConfig {
   fogDensity: number;
   bgColor: string;
   seed: number;
+  shape?: 'flat' | 'planet'; // 없으면 평면
+  planetRadius?: number | null;
+  layout?: unknown;
   isWorkshop?: boolean;
   bgmFile?: string;     // 맵별 BGM 파일명 (확장자 제외, public/sounds/bgm/ 기준)
 }

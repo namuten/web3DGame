@@ -1,0 +1,845 @@
+{
+ "meta": {
+  "name": "🪐 시험 행성",
+  "planetRadius": 400,
+  "theme": "pastel",
+  "bgColor": "#A2D2FF",
+  "fogDensity": 0.003,
+  "obstacleColors": [
+   "#FFADAD",
+   "#FFD6A5",
+   "#FDFFB6",
+   "#CAFFBF",
+   "#9BF6FF"
+  ]
+ },
+ "layout": {
+  "version": 1,
+  "seaLevel": -2,
+  "terrain": [
+   {
+    "type": "plateau",
+    "lat": 0,
+    "lon": 0,
+    "radius": 80,
+    "height": 4,
+    "edge": 10
+   },
+   {
+    "type": "hill",
+    "lat": 20,
+    "lon": 40,
+    "radius": 60,
+    "height": 25
+   },
+   {
+    "type": "hill",
+    "lat": -20,
+    "lon": -50,
+    "radius": 50,
+    "height": 18
+   },
+   {
+    "type": "hill",
+    "lat": 10,
+    "lon": -100,
+    "radius": 70,
+    "height": 20
+   },
+   {
+    "type": "hill",
+    "lat": 85,
+    "lon": 0,
+    "radius": 50,
+    "height": 15
+   },
+   {
+    "type": "valley",
+    "lat": -8,
+    "lon": 40,
+    "radius": 45,
+    "depth": 12
+   },
+   {
+    "type": "noise",
+    "amplitude": 1.5,
+    "scale": 0.05,
+    "seed": 7
+   }
+  ],
+  "zones": [
+   {
+    "kind": "plaza",
+    "lat": 0,
+    "lon": 0,
+    "radius": 25
+   },
+   {
+    "kind": "sand",
+    "lat": -8,
+    "lon": 40,
+    "radius": 55
+   },
+   {
+    "kind": "rock",
+    "lat": 20,
+    "lon": 40,
+    "radius": 15
+   },
+   {
+    "kind": "snow",
+    "lat": 85,
+    "lon": 0,
+    "radius": 25
+   }
+  ],
+  "roads": [
+   {
+    "id": "ring",
+    "width": 6,
+    "points": [
+     [
+      0,
+      6.446
+     ],
+     [
+      1.668,
+      6.226
+     ],
+     [
+      3.223,
+      5.582
+     ],
+     [
+      4.558,
+      4.558
+     ],
+     [
+      5.582,
+      3.223
+     ],
+     [
+      6.226,
+      1.668
+     ],
+     [
+      6.446,
+      0
+     ],
+     [
+      6.226,
+      -1.668
+     ],
+     [
+      5.582,
+      -3.223
+     ],
+     [
+      4.558,
+      -4.558
+     ],
+     [
+      3.223,
+      -5.582
+     ],
+     [
+      1.668,
+      -6.226
+     ],
+     [
+      0,
+      -6.446
+     ],
+     [
+      -1.668,
+      -6.226
+     ],
+     [
+      -3.223,
+      -5.582
+     ],
+     [
+      -4.558,
+      -4.558
+     ],
+     [
+      -5.582,
+      -3.223
+     ],
+     [
+      -6.226,
+      -1.668
+     ],
+     [
+      -6.446,
+      0
+     ],
+     [
+      -6.226,
+      1.668
+     ],
+     [
+      -5.582,
+      3.223
+     ],
+     [
+      -4.558,
+      4.558
+     ],
+     [
+      -3.223,
+      5.582
+     ],
+     [
+      -1.668,
+      6.226
+     ],
+     [
+      0,
+      6.446
+     ]
+    ]
+   },
+   {
+    "id": "east",
+    "width": 5,
+    "points": [
+     [
+      0,
+      6.446
+     ],
+     [
+      0,
+      14.324
+     ],
+     [
+      0,
+      20
+     ],
+     [
+      4,
+      30
+     ]
+    ]
+   },
+   {
+    "id": "west",
+    "width": 4,
+    "points": [
+     [
+      0,
+      -6.446
+     ],
+     [
+      0,
+      -2.292
+     ]
+    ]
+   }
+  ],
+  "buildings": [
+   {
+    "id": "tower1",
+    "lat": 0,
+    "lon": 0,
+    "heading": 0,
+    "style": "tower",
+    "roof": true,
+    "chunks": [
+     {
+      "id": "c1",
+      "size": [
+       16,
+       6,
+       16
+      ],
+      "offset": [
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "id": "c2",
+      "size": [
+       12,
+       6,
+       12
+      ],
+      "offset": [
+       0,
+       6,
+       0
+      ]
+     },
+     {
+      "id": "c3",
+      "size": [
+       6,
+       6,
+       6
+      ],
+      "offset": [
+       0,
+       12,
+       0
+      ]
+     }
+    ],
+    "climb": [
+     {
+      "type": "stairs",
+      "from": [
+       9,
+       0,
+       -14
+      ],
+      "to": [
+       9,
+       6,
+       5
+      ],
+      "width": 2
+     },
+     {
+      "type": "stairs",
+      "from": [
+       7,
+       6,
+       -7
+      ],
+      "to": [
+       7,
+       12,
+       1.5
+      ],
+      "width": 2
+     },
+     {
+      "type": "stairs",
+      "from": [
+       -4,
+       12,
+       -5.5
+      ],
+      "to": [
+       -4,
+       18,
+       2
+      ],
+      "width": 2
+     }
+    ]
+   },
+   {
+    "id": "houseA",
+    "lat": -2.578,
+    "lon": -2.865,
+    "heading": 20,
+    "style": "house",
+    "roof": true,
+    "chunks": [
+     {
+      "id": "c1",
+      "size": [
+       10,
+       5,
+       10
+      ],
+      "offset": [
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "climb": [
+     {
+      "type": "stairs",
+      "from": [
+       6,
+       0,
+       -4
+      ],
+      "to": [
+       6,
+       5,
+       3
+      ],
+      "width": 2
+     }
+    ]
+   },
+   {
+    "id": "houseB",
+    "lat": -2.292,
+    "lon": 3.151,
+    "heading": -30,
+    "style": "house",
+    "roof": false,
+    "chunks": [
+     {
+      "id": "c1",
+      "size": [
+       9,
+       5,
+       9
+      ],
+      "offset": [
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "id": "c2",
+      "size": [
+       5,
+       4,
+       5
+      ],
+      "offset": [
+       0,
+       5,
+       0
+      ]
+     }
+    ],
+    "climb": []
+   },
+   {
+    "id": "shop",
+    "lat": 2.578,
+    "lon": -3.151,
+    "heading": 90,
+    "style": "shop",
+    "roof": false,
+    "chunks": [
+     {
+      "id": "c1",
+      "size": [
+       12,
+       4,
+       8
+      ],
+      "offset": [
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "climb": []
+   },
+   {
+    "id": "dome",
+    "lat": 2.865,
+    "lon": 3.438,
+    "heading": 0,
+    "style": "dome",
+    "roof": true,
+    "chunks": [
+     {
+      "id": "c1",
+      "size": [
+       8,
+       7,
+       8
+      ],
+      "offset": [
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "climb": [
+     {
+      "type": "stairs",
+      "from": [
+       5,
+       0,
+       -3
+      ],
+      "to": [
+       5,
+       7,
+       3
+      ],
+      "width": 2
+     }
+    ]
+   },
+   {
+    "id": "tower2",
+    "lat": -9.311,
+    "lon": 0,
+    "heading": 45,
+    "style": "tower",
+    "roof": true,
+    "chunks": [
+     {
+      "id": "c1",
+      "size": [
+       12,
+       6,
+       12
+      ],
+      "offset": [
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "id": "c2",
+      "size": [
+       8,
+       6,
+       8
+      ],
+      "offset": [
+       0,
+       6,
+       0
+      ]
+     }
+    ],
+    "climb": [
+     {
+      "type": "stairs",
+      "from": [
+       7,
+       0,
+       -9
+      ],
+      "to": [
+       7,
+       6,
+       4
+      ],
+      "width": 2
+     },
+     {
+      "type": "stairs",
+      "from": [
+       5,
+       6,
+       -5
+      ],
+      "to": [
+       5,
+       12,
+       1.5
+      ],
+      "width": 2
+     }
+    ]
+   },
+   {
+    "id": "cafe",
+    "lat": -5.013,
+    "lon": 7.878,
+    "heading": 15,
+    "style": "shop",
+    "roof": false,
+    "chunks": [
+     {
+      "id": "c1",
+      "size": [
+       10,
+       5,
+       10
+      ],
+      "offset": [
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "climb": []
+   }
+  ],
+  "props": [
+   {
+    "type": "tree",
+    "lat": -24.203,
+    "lon": 53.439,
+    "scale": 1.463
+   },
+   {
+    "type": "tree",
+    "lat": -27.847,
+    "lon": -78.153,
+    "scale": 0.836
+   },
+   {
+    "type": "tree",
+    "lat": 15.947,
+    "lon": 13.589,
+    "scale": 1.44
+   },
+   {
+    "type": "tree",
+    "lat": 17.028,
+    "lon": -26.697,
+    "scale": 0.937
+   },
+   {
+    "type": "tree",
+    "lat": -13.968,
+    "lon": 46.833,
+    "scale": 1.489
+   },
+   {
+    "type": "tree",
+    "lat": -21.067,
+    "lon": -25.737,
+    "scale": 0.824
+   },
+   {
+    "type": "tree",
+    "lat": -14.027,
+    "lon": -53.212,
+    "scale": 1.405
+   },
+   {
+    "type": "tree",
+    "lat": -17.452,
+    "lon": 66.665,
+    "scale": 0.967
+   },
+   {
+    "type": "tree",
+    "lat": 25.816,
+    "lon": 69.721,
+    "scale": 1.015
+   },
+   {
+    "type": "tree",
+    "lat": -18.127,
+    "lon": 65.704,
+    "scale": 1.034
+   },
+   {
+    "type": "tree",
+    "lat": 28.932,
+    "lon": 71.907,
+    "scale": 1.452
+   },
+   {
+    "type": "tree",
+    "lat": -26.909,
+    "lon": 67.699,
+    "scale": 1.421
+   },
+   {
+    "type": "tree",
+    "lat": -8.609,
+    "lon": -63.058,
+    "scale": 1.287
+   },
+   {
+    "type": "tree",
+    "lat": 4.997,
+    "lon": -41.176,
+    "scale": 0.924
+   },
+   {
+    "type": "tree",
+    "lat": 29.808,
+    "lon": -30.844,
+    "scale": 1.171
+   },
+   {
+    "type": "tree",
+    "lat": 12.57,
+    "lon": 16.726,
+    "scale": 1.149
+   },
+   {
+    "type": "tree",
+    "lat": -7.318,
+    "lon": 15.782,
+    "scale": 1.028
+   },
+   {
+    "type": "tree",
+    "lat": 13.497,
+    "lon": -59.813,
+    "scale": 1.172
+   },
+   {
+    "type": "tree",
+    "lat": -26.574,
+    "lon": 10.697,
+    "scale": 0.922
+   },
+   {
+    "type": "tree",
+    "lat": 9.997,
+    "lon": 70.788,
+    "scale": 1.035
+   },
+   {
+    "type": "tree",
+    "lat": -24.188,
+    "lon": -57.252,
+    "scale": 1.188
+   },
+   {
+    "type": "tree",
+    "lat": -24.145,
+    "lon": -56.053,
+    "scale": 1.103
+   },
+   {
+    "type": "tree",
+    "lat": -16.255,
+    "lon": -42.429,
+    "scale": 1.202
+   },
+   {
+    "type": "tree",
+    "lat": -25.421,
+    "lon": 37.052,
+    "scale": 1.209
+   },
+   {
+    "type": "tree",
+    "lat": -6.148,
+    "lon": -34.115,
+    "scale": 1.425
+   },
+   {
+    "type": "tree",
+    "lat": -19.492,
+    "lon": -15.269,
+    "scale": 1.245
+   },
+   {
+    "type": "tree",
+    "lat": 23.206,
+    "lon": 76.911,
+    "scale": 1.158
+   },
+   {
+    "type": "tree",
+    "lat": 12.81,
+    "lon": 30.661,
+    "scale": 0.948
+   },
+   {
+    "type": "lamp",
+    "lat": 2.865,
+    "lon": 4.962
+   },
+   {
+    "type": "lamp",
+    "lat": 5.73,
+    "lon": 0
+   },
+   {
+    "type": "lamp",
+    "lat": 2.865,
+    "lon": -4.962
+   },
+   {
+    "type": "lamp",
+    "lat": -2.865,
+    "lon": -4.962
+   },
+   {
+    "type": "lamp",
+    "lat": -5.73,
+    "lon": 0
+   },
+   {
+    "type": "lamp",
+    "lat": -2.865,
+    "lon": 4.962
+   },
+   {
+    "type": "bench",
+    "lat": 2.005,
+    "lon": 1.432
+   },
+   {
+    "type": "bench",
+    "lat": 1.719,
+    "lon": -1.719
+   },
+   {
+    "type": "rock",
+    "lat": 22,
+    "lon": 42,
+    "scale": 1.5
+   },
+   {
+    "type": "rock",
+    "lat": -18,
+    "lon": -48,
+    "scale": 1.2
+   },
+   {
+    "type": "rock",
+    "lat": 12,
+    "lon": -96,
+    "scale": 1.8
+   }
+  ],
+  "spawns": {
+   "players": [
+    [
+     1.432,
+     2.005
+    ],
+    [
+     1.432,
+     -2.005
+    ],
+    [
+     -0.859,
+     -2.292
+    ],
+    [
+     -0.859,
+     2.005
+    ]
+   ],
+   "boss": [
+    [
+     30,
+     100
+    ],
+    [
+     -35,
+     -130
+    ]
+   ],
+   "residents": [
+    [
+     0,
+     6.446
+    ],
+    [
+     0,
+     -6.446
+    ],
+    [
+     6.446,
+     0
+    ],
+    [
+     -6.446,
+     0
+    ]
+   ]
+  },
+  "residents": {
+   "count": 15,
+   "fightBackRatio": 0.4
+  }
+ }
+}

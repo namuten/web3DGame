@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { scene } from '../engine/scene';
-import { getGroundHeight } from './world';
+import { getSurface, toThree } from './surfaceState';
 import type { DummyStateEvent } from '../network/socket';
 
 // 연습장 허수아비: 서버가 위치를 주기적으로 방송하고, 클라이언트는 부드럽게 따라간다.
@@ -38,7 +38,7 @@ const createDummyMesh = (id: string): THREE.Group => {
 };
 
 const groundPos = (p: { x: number; z: number }): THREE.Vector3 =>
-  new THREE.Vector3(p.x, getGroundHeight(p.x, p.z), p.z);
+  toThree(getSurface().snapToGround({ x: p.x, y: 0, z: p.z }));
 
 export const setDummyState = (ev: DummyStateEvent): void => {
   const seen = new Set<string>();
@@ -71,6 +71,10 @@ export const updateDummies = (dt: number): void => {
 };
 
 export const clearDummies = (): void => {
-  for (const view of dummies.values()) scene.remove(view.mesh);
+  for (const view of dummies.values()) {
+    scene.remove(view.mesh);
+    // 재질(woodMat 등)은 모든 허수아비가 공유하므로 geometry만 정리한다
+    view.mesh.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+  }
   dummies.clear();
 };

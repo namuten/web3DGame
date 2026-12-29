@@ -1,4 +1,5 @@
 import { test, expect } from 'vitest';
+import { createSurface } from '../src/surface/index.js';
 import {
   createRound, tickRound, bossKilled, wiped, isWipe, damageAllowed, bossStatsFor,
   syncDowned, shouldAutoRevive, pickRespawnPos, toRoundState, spawnFailed,
@@ -77,17 +78,18 @@ test('shouldAutoRevive after 10s', () => {
   expect(shouldAutoRevive({ hp: 5, downedAt: 1000 }, 99999)).toBe(false);
   expect(shouldAutoRevive({ hp: 0 }, 99999)).toBe(false);
 });
+const surface = createSurface({ floorSize: 400, playZone: 80, seed: 42 });
 test('pickRespawnPos stays in zone and away from boss', () => {
   let s = 1; const rand = () => (s = (s * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 200; i++) {
-    const p = pickRespawnPos(80, { x: 10, z: -5 }, rand);
+    const p = pickRespawnPos(surface, { x: 10, y: 0, z: -5 }, rand);
     expect(Math.abs(p.x)).toBeLessThanOrEqual(32); expect(Math.abs(p.z)).toBeLessThanOrEqual(32);
     expect(Math.hypot(p.x - 10, p.z + 5)).toBeGreaterThanOrEqual(15);
     expect(p.y).toBe(1);
   }
-  expect(pickRespawnPos(80, { x: 0, z: 0 }, () => 0.5)).toEqual({ x: -32, y: 1, z: -32 });
-  expect(pickRespawnPos(80, { x: -16, z: -16 }, () => 0.25)).toEqual({ x: 32, y: 1, z: 32 });
-  expect(pickRespawnPos(80, null, () => 0.75)).toEqual({ x: 16, y: 1, z: 16 });
+  expect(pickRespawnPos(surface, { x: 0, y: 0, z: 0 }, () => 0.5)).toEqual({ x: -32, y: 1, z: -32 });
+  expect(pickRespawnPos(surface, { x: -16, y: 0, z: -16 }, () => 0.25)).toEqual({ x: 32, y: 1, z: 32 });
+  expect(pickRespawnPos(surface, null, () => 0.75)).toEqual({ x: 16, y: 1, z: 16 });
 });
 test('toRoundState adds serverNow', () => {
   const r = createRound(0);
@@ -103,4 +105,26 @@ test('spawnFailed sends the round back to a short break so it retries', () => {
   expect(spawnFailed(s, 2, 0)).toBe(false);
   const v: RoomRound = { phase: 'defeat', round: 2, best: 1, phaseEndsAt: 50 };
   expect(spawnFailed(v, 2, 0)).toBe(false); expect(v.phase).toBe('defeat');
+});
+
+const planetLayout: any = { version: 1, seaLevel: -2, terrain: [], zones: [], roads: [], buildings: [], props: [],
+  spawns: { players: [[0, 0], [0, 90], [0, 180]], boss: [], residents: [] }, residents: { count: 0, fightBackRatio: 0 } };
+const planet = createSurface({ floorSize: 400, playZone: 80, seed: 1, shape: 'planet', planetRadius: 400, layout: planetLayout });
+const spawnList = planet.spawnPoints('players');
+
+test('pickRespawnPos on planet uses spawn points', () => {
+  expect(spawnList).toContainEqual(pickRespawnPos(planet, null, () => 0.1));
+  expect(spawnList).toContainEqual(pickRespawnPos(planet, null, () => 0.99));
+  // 보스가 스폰 0 바로 위면 그곳은 고르지 않는다
+  for (const r of [0, 0.4, 0.99]) {
+    const p = pickRespawnPos(planet, spawnList[0]!, () => r);
+    expect(p).not.toEqual(spawnList[0]);
+  }
+});
+test('pickRespawnPos on planet falls back to farthest spawn when all are near the boss', () => {
+  // 보스를 스폰들의 가운데(경도 90)에 두면 0·1·2 중 가장 먼 곳이 선택된다. 모두 가까우면 먼 곳.
+  const tiny = createSurface({ floorSize: 400, playZone: 80, seed: 1, shape: 'planet', planetRadius: 400,
+    layout: { ...planetLayout, spawns: { ...planetLayout.spawns, players: [[0, 0], [0, 0.5], [0, 1]] } } });
+  const pts = tiny.spawnPoints('players');
+  expect(pickRespawnPos(tiny, pts[0]!, () => 0.5)).toEqual(pts[2]);
 });

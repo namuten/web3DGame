@@ -5,6 +5,8 @@ import type { SkillRecord } from './library';
 import { getSlots, setDraft, setSlot } from './loadout';
 
 // 연습장 아래쪽 스킬 편집 패널 (만들기 / 도서관)
+// 위치: 오른쪽 아래. 오른쪽 위 조작 안내(높이 약 300px)와 가운데 아래 스킬 슬롯·채팅 입력을 가리지 않게
+// 높이는 화면 높이에서 380px을 뺀 값, 너비는 화면 너비에서 664px을 뺀 값으로 줄인다.
 
 const SHAPE_LABEL: Record<Shape, string> = { ball: '공', zone: '장판' };
 const MOTION_LABEL: Record<Motion, string> = { straight: '직진', homing: '유도', burst: '폭발' };
@@ -55,7 +57,7 @@ export const initWorkshopPanel = (playerName: string): void => {
   const root = document.createElement('div');
   root.id = 'workshop-panel';
   root.style.cssText = `
-    position:fixed; right:12px; bottom:12px; width:min(380px, calc(100vw - 24px));
+    position:fixed; right:12px; bottom:12px; width:min(380px, max(300px, calc(100vw - 664px)));
     background:rgba(20,20,34,0.92); color:#eee; border-radius:12px; z-index:60;
     font-family:sans-serif; font-size:13px; box-shadow:0 4px 20px rgba(0,0,0,0.5);
   `;
@@ -76,7 +78,7 @@ export const initWorkshopPanel = (playerName: string): void => {
   header.append(title, lobbyBtn, foldBtn);
 
   const body = document.createElement('div');
-  body.style.cssText = 'padding:0 10px 10px;max-height:min(52vh, 440px);overflow-y:auto;';
+  body.style.cssText = 'padding:0 10px 10px;max-height:clamp(160px, calc(100vh - 380px), 440px);overflow-y:auto;';
 
   const tabs = document.createElement('div');
   tabs.style.cssText = 'display:flex;gap:6px;margin-bottom:8px;';
@@ -232,6 +234,7 @@ export const initWorkshopPanel = (playerName: string): void => {
   };
 
   const save = async () => {
+    def.name = nameInput.value; // 입력 이벤트 없이 값이 바뀐 경우(자동 입력 등)에도 화면의 이름으로 저장한다
     const check = validateSkillDef(def);
     if (!check.ok) {
       setMessage('이름과 부품을 확인해 주세요', true);

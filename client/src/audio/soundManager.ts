@@ -49,6 +49,25 @@ const getNoiseBuffer = (ctx: AudioContext): AudioBuffer => {
   return _noiseBuffer;
 };
 
+// 글라이더 바람 소리: 필터 거른 노이즈를 반복 재생한다 (한 번에 하나만)
+let wind: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
+const WIND_GAIN = 0.12;
+const stopWindNow = (): void => {
+  if (!wind) return;
+  const ctx = Howler.ctx as AudioContext | null;
+  const { source, gain } = wind;
+  wind = null;
+  if (ctx) {
+    const t = ctx.currentTime;
+    gain.gain.cancelScheduledValues(t);
+    gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    source.stop(t + 0.35);
+  } else {
+    source.stop();
+  }
+};
+
 const synth = (params: SoundEventParams) => {
   const ctx = Howler.ctx as AudioContext;
   if (!ctx || ctx.state === 'suspended') return;
@@ -137,6 +156,31 @@ export const soundManager = {
   playDeath()    { this._play('death');    },
   playFootstep() { this._play('footstep'); },
   playJump()     { this._play('jump');     },
+  // 건물 부수기: 테마와 상관없는 낮은 울림(경고)과 와르르(붕괴)
+  playRumble()   { if (isSFXEnabled) synth({ type: 'sawtooth', freqStart: 70, freqEnd: 38, duration: 0.7, gain: 0.25 }); },
+  startWind() {
+    if (!isSFXEnabled || wind) return;
+    const ctx = Howler.ctx as AudioContext | null;
+    if (!ctx || ctx.state === 'suspended') return;
+    const source = ctx.createBufferSource();
+    source.buffer = getNoiseBuffer(ctx);
+    source.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 600;
+    filter.Q.value = 0.6;
+    const gain = ctx.createGain();
+    const t = ctx.currentTime;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(WIND_GAIN * masterVolume, t + 0.4);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    source.start(t);
+    wind = { source, gain };
+  },
+  stopWind() { stopWindNow(); },
+  playCrash()    { if (isSFXEnabled) synth({ type: 'noise', freqStart: 0, freqEnd: 0, duration: 1.0, gain: 0.7 }); },
 
 
   playBGM(bgmFile: string) {
@@ -193,6 +237,7 @@ export const soundManager = {
 
   toggleSFX() {
     isSFXEnabled = !isSFXEnabled;
+    if (!isSFXEnabled) stopWindNow();
     return isSFXEnabled;
   },
 

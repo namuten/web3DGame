@@ -19,34 +19,26 @@ certbot (certbot/certbot)
 - **도메인:** namuten.duckdns.org (DuckDNS)
 - **서버:** Ubuntu, Docker + docker-compose
 - **인증서:** Let's Encrypt (호스트 `/etc/letsencrypt` 저장)
-- **DB:** 외부 MySQL (220.85.41.214:3306)
+- **DB:** 외부 MySQL (220.85.41.216:3306, Docker 컨테이너 web3d-mysql)
 
 ---
 
-## 자동 배포 (GitHub Actions)
+## 운영 배포 (직접 실행)
 
-`main` 브랜치에 push 하면 자동으로 실행됩니다.
+자동 배포는 꺼져 있습니다. `main`에 합쳐도 아무것도 배포되지 않습니다. 이 컴퓨터에서 직접 배포합니다.
 
-**워크플로우 순서:**
-1. `deploy` job — client 빌드 → GitHub Pages 배포
-2. `deploy-to-server` job — SSH 접속 → 서버 업데이트
-
-**서버에서 실행되는 명령:**
 ```bash
-cd ~/nagee/web3DGame
-git fetch origin main
-git reset --hard origin/main
-export DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-docker-compose up -d --build --force-recreate
+deploy/server/deploy.sh
 ```
 
-**GitHub Secrets 필요 항목:**
-| Secret | 설명 |
-|---|---|
-| `SSH_HOST` | 서버 IP |
-| `SSH_USER` | SSH 사용자명 |
-| `SSH_PASSWORD` | SSH 비밀번호 |
-| `DB_PASSWORD` | MySQL 비밀번호 |
+- Docker Desktop이 켜져 있어야 합니다.
+- **커밋이 아니라 지금 폴더의 파일**을 빌드해서 올립니다.
+- 배포하는 동안 게임이 몇 초 끊깁니다. 접속자가 없을 때 하는 것이 좋습니다.
+- 서버의 `~/web3d-game/`에 `.env`(DB_PASSWORD, ADMIN_PASSWORD)와 `certs/`가 있어야 합니다.
+
+`.github/workflows/deploy.yml`은 GitHub의 Actions 탭에서 직접 눌렀을 때만 돌고, GitHub Pages만 갱신합니다. 예전 서버로 배포하던 `deploy-to-server` 작업은 막아 두었습니다.
+
+> 아래 "서버 환경 설정"부터의 내용은 꺼진 예전 서버 기준입니다. 지금 서버의 구성은 `deploy/server/`를 봅니다.
 
 ---
 
@@ -66,7 +58,7 @@ DB_PASSWORD=실제비밀번호
 ## 최초 서버 세팅 (신규 서버 or 인증서 없을 때)
 
 ### 1. 코드 배포
-main 브랜치에 push → GitHub Actions 자동 실행
+`deploy/server/deploy.sh` 실행
 (이 시점에서 nginx-proxy는 인증서 없어서 시작 실패 — 정상)
 
 ### 2. .env 파일 생성
@@ -164,8 +156,7 @@ docker-compose up -d --build
 ```bash
 # 특정 커밋으로 롤백
 git revert <문제-커밋-hash> --no-edit
-git push origin main
-# → GitHub Actions가 자동 배포
+deploy/server/deploy.sh
 ```
 
 또는 서버에서 직접:
@@ -185,6 +176,6 @@ docker-compose up -d --build --force-recreate
 | `nginx/nginx.conf` | HTTPS 리버스 프록시 설정 |
 | `nginx/nginx-init.conf` | 인증서 최초 발급용 (init-ssl.sh 전용) |
 | `scripts/init-ssl.sh` | 인증서 최초 발급 스크립트 |
-| `.github/workflows/deploy.yml` | GitHub Actions 배포 워크플로우 |
+| `.github/workflows/deploy.yml` | GitHub Pages 수동 갱신 (자동 배포는 꺼짐) |
 | `/etc/letsencrypt/` | 인증서 저장 경로 (서버 호스트) |
 | `~/nagee/web3DGame/.env` | DB 비밀번호 (서버에만 존재) |

@@ -17,7 +17,20 @@ export interface MapData {
   bgmFile?: string;
   monsterId?: number;
   isWorkshop?: boolean;
+  shape?: 'flat' | 'planet';
+  planetRadius?: number | null;
+  layout?: unknown | null;
 }
+
+// 서버가 { error } JSON을 주면 그 메시지만 꺼낸다
+const errorMessage = async (res: Response): Promise<string> => {
+  const text = await res.text();
+  try {
+    const j = JSON.parse(text);
+    if (j && typeof j.error === 'string') return j.error;
+  } catch { /* JSON 아님 */ }
+  return text;
+};
 
 export const fetchMaps = async (): Promise<MapData[]> => {
   const res = await fetch(`${BASE}/all`);
@@ -38,7 +51,7 @@ export const createMap = async (data: Omit<MapData, 'id'>): Promise<MapData> => 
     body: JSON.stringify(data),
   });
   if (!res.ok) handleAuthFailure(res);
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 };
 
@@ -49,7 +62,7 @@ export const updateMap = async (id: number, data: Partial<MapData>): Promise<Map
     body: JSON.stringify(data),
   });
   if (!res.ok) handleAuthFailure(res);
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 };
 
